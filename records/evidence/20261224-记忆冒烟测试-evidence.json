@@ -1,0 +1,508 @@
+{
+  "date": "2026-12-24",
+  "started_at": "2026-12-24T04:08:41",
+  "base_url": "http://127.0.0.1:8000",
+  "provider": "opencode",
+  "user_id": "smoke_mem_040841",
+  "other_user_id": "smoke_other_040841",
+  "steps": [
+    {
+      "name": "0. Web 服务健康检查（opencode + 1024 维 + 窗口 5）",
+      "ok": true,
+      "detail": "{\"status\": \"ok\", \"provider\": \"opencode\", \"llm_model\": \"deepseek-v4.1-flash\", \"embedding_model\": \"qwen3-embedding-8b\", \"embedding_dim\": 1024, \"recollection_window\": 5}"
+    },
+    {
+      "name": "A1 新用户建空画像：PG version=1 + 返回 core_version=1",
+      "ok": true,
+      "detail": "{\"sid\": \"ccbc94a54df94e3fae2da86b4975a327\", \"core_version\": 1}"
+    },
+    {
+      "name": "A2 会话开始 PG→Redis 工作副本：core key TTL>0 + 会话状态存在 + 空缓冲",
+      "ok": true,
+      "detail": "{\"core_ttl\": 86400, \"keys\": [\"memory:core:smoke_mem_040841\"]}"
+    },
+    {
+      "name": "A3 第1轮模型调用 core_memory_update 更新人物画像（tool trace 可见）",
+      "ok": true,
+      "detail": "{\"summary\": \"周岚，成都数据分析师，偏好简洁回答、对比用表格。\", \"trace\": [{\"phase\": \"start\", \"label\": \"更新人物画像\", \"layer\": \"core\", \"detail\": \"摘要：周岚，成都数据分析师，偏好简洁回答、对比用表格。\"}, {\"phase\": \"end\", \"label\": \"更新人物画像\", \"ok\": true, \"summary\": \"已写入 Redis 工作副本\"}]}"
+    },
+    {
+      "name": "A4 会话中画像只写 Redis：Redis 已更新，PG 仍为 version=1 空画像，缓冲=1",
+      "ok": true,
+      "detail": "{\"pg_version\": 1, \"redis_summary\": \"周岚，成都数据分析师，偏好简洁回答、对比用表格。\", \"buffer\": 1}"
+    },
+    {
+      "name": "A5 第2轮凭每轮注入的人物画像正确回忆（周岚 / 成都 / 数据分析）",
+      "ok": true,
+      "detail": "{\"reply\": \"记得：周岚，在成都做数据分析。\", \"tools\": []}"
+    },
+    {
+      "name": "A6 回溯窗口进度推进 2/5，会话累计 2 轮",
+      "ok": true,
+      "detail": "{\"progress\": \"2/5\", \"turns\": 2}"
+    },
+    {
+      "name": "A7 第5轮结束触发真实 LLM 回溯总结：recollection_created=true 且窗口清零",
+      "ok": true,
+      "detail": "{\"recollection_created\": true, \"progress\": \"0/5\", \"turns\": 5}"
+    },
+    {
+      "name": "A8 会话快照：5 轮共 10 条消息、窗口 0/5、画像为最新",
+      "ok": true,
+      "detail": "{\"messages\": 10, \"turns\": 5, \"progress\": 0}"
+    },
+    {
+      "name": "B1 回溯记忆向量检索命中第1-5轮总结，包含关键事实（>=3 个）",
+      "ok": true,
+      "detail": "{\"count\": 1, \"keywords\": [\"周岚\", \"成都\", \"数据分析\", \"大模型\", \"英语\", \"周三\"], \"score\": 0.6387, \"summary\": \"- 用户身份：周岚，在成都从事数据分析。\\n- 回答偏好：要求回答尽量简洁；做对比时使用表格。\\n- 职业目标：最近在准备转岗，目标是成为大模型应用工程师。\\n- 固定安排：每周三晚上有英语课。\\n- 已确认记忆：上述身份、目标与固定安排均已记入人物画像；助手曾询问是否需要列出从数据分析转大模型应用工程师的学习路线，用户尚未回应。\\n- 待办与未解决问题：是否生成该学习的路线、具体转岗计划与方法尚未展开讨论；阶段摘要尚未生成。\"}"
+    },
+    {
+      "name": "C1 归档记忆检索命中第4轮用户原话（含 role/turn_index/score）",
+      "ok": true,
+      "detail": "{\"count\": 3, \"top\": [[\"assistant\", 4, 0.8714, \"已记住：每周三晚上有英语课。\"], [\"user\", 4, 0.8138, \"帮我记住：我每周三晚上有英语课。\"], [\"assistant\", 5, 0.4964, \"目标与固定安排有两条：\\n\\n| 类型 | 内容 |\\n|---|---|\\n| 目标 \"]]}"
+    },
+    {
+      "name": "C2 归档记忆检索命中第1轮用户原话（周岚 / 成都）",
+      "ok": true,
+      "detail": "{\"count\": 3, \"top\": \"记得：周岚，在成都做数据分析。\"}"
+    },
+    {
+      "name": "D1 结束会话 1：Redis 画像回写 PG（persona_flushed=true, version=2）",
+      "ok": true,
+      "detail": "{\"end\": {\"session_id\": \"ccbc94a54df94e3fae2da86b4975a327\", \"user_id\": \"smoke_mem_040841\", \"turns\": 5, \"persona_flushed\": true, \"core_version\": 2, \"final_recollection_id\": null}, \"pg_version\": 2, \"pg_summary\": \"周岚，成都数据分析师，偏好简洁回答、对比用表格。\"}"
+    },
+    {
+      "name": "D2 结束会话 1：Redis 工作副本/会话/缓冲已清理，最近总结缓存保留",
+      "ok": true,
+      "detail": "{\"core_ttl\": -2, \"session_exists\": false, \"cached\": true}"
+    },
+    {
+      "name": "D3 已结束会话 1 不可再访问（404）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "E1 新会话从 PG 恢复画像（core_version=2，无历史消息）",
+      "ok": true,
+      "detail": "{\"core_version\": 2, \"summary\": \"周岚，成都数据分析师，偏好简洁回答、对比用表格。\"}"
+    },
+    {
+      "name": "E2 第二会话第1轮对话入缓冲 1/5（会话重启后窗口重新计数）",
+      "ok": true,
+      "detail": "{\"progress\": \"1/5\"}"
+    },
+    {
+      "name": "E3 结束会话 2：触发收尾回溯总结（上一轮总结 + 剩余 1 轮）并回写 PG 新变更",
+      "ok": true,
+      "detail": "{\"end\": {\"session_id\": \"6e660b2b1019415485e600c1e88b17bf\", \"user_id\": \"smoke_mem_040841\", \"turns\": 1, \"persona_flushed\": true, \"core_version\": 3, \"final_recollection_id\": \"179805657862900001d7f081823e62450f\"}}"
+    },
+    {
+      "name": "E4 第三会话从 PG 恢复 version=3 画像（含 Rust 目标）",
+      "ok": true,
+      "detail": "{\"core_version\": 3, \"goals\": [\"准备转岗，目标是成为大模型应用工程师\", \"下个月开始学习 Rust（今年新增目标）\"], \"summary\": \"周岚，成都数据分析师，偏好简洁回答、对比用表格。\"}"
+    },
+    {
+      "name": "E5 第二会话收尾总结已写入 Milvus 并可检索（含上一轮总结 + Rust 新目标）",
+      "ok": true,
+      "detail": "{\"count\": 2, \"contains_rust\": true, \"windows\": [[1, 1, 0.7195], [1, 5, 0.5846]], \"latest_summary\": \"- 用户身份：周岚，在成都从事数据分析。\\n- 回答偏好：回答须尽量简洁；做对比时使用表格。\\n- 职业目标：正在准备转岗，目标是成为大模型应用工程师。\\n- 新增目标：下个月开始学习 Rust，这是今年新定的目标，已更新记入人物画像。\\n- 固定安排：每周三晚上有英语课。\\n- 已确认记忆：身份、职业目标、Rust 学习目标及固定安排均已记入人物画像；画像在会话结束时自动回写。\\n- 待办与未解决问题：助手曾询问是否需要列出从数据分析转大模型应用工程师的学习路线，用户仍未回应；具体转岗计划、学习方法，以及 Rust 学习如何\"}"
+    },
+    {
+      "name": "C3 跨会话归档检索：第三会话可检索到第一会话第4轮原话",
+      "ok": true,
+      "detail": "{\"count\": 3, \"top\": [[true, 4, 0.8297], [true, 4, 0.7714]]}"
+    },
+    {
+      "name": "F1 用户隔离：其他用户检索归档/回溯均为 0 条",
+      "ok": true,
+      "detail": "{\"other_archive\": 0, \"other_recollection\": 0}"
+    },
+    {
+      "name": "F2 无变更会话结束不回写 PG（persona_flushed=false）",
+      "ok": true,
+      "detail": "{\"end3\": {\"session_id\": \"3cd7548d383644e9a59ccb87eddb8bcc\", \"user_id\": \"smoke_mem_040841\", \"turns\": 0, \"persona_flushed\": false, \"core_version\": null, \"final_recollection_id\": null}, \"end_other\": {\"session_id\": \"254d59986df547f3a78d63a5c66b06f3\", \"user_id\": \"smoke_other_040841\", \"turns\": 0, \"persona_flushed\": false, \"core_version\": null, \"final_recollection_id\": null}}"
+    }
+  ],
+  "turns": [
+    {
+      "turn_index": 1,
+      "message": "你好，我叫周岚，在成都做数据分析，回答请尽量简洁，做对比时请用表格。",
+      "reply": "好的，周岚，已记下：回答简洁，对比用表格。有什么可以帮你？",
+      "trace": [
+        {
+          "phase": "start",
+          "label": "更新人物画像",
+          "layer": "core",
+          "detail": "摘要：周岚，成都数据分析师，偏好简洁回答、对比用表格。"
+        },
+        {
+          "phase": "end",
+          "label": "更新人物画像",
+          "ok": true,
+          "summary": "已写入 Redis 工作副本"
+        }
+      ],
+      "window_progress": 1,
+      "window_size": 5,
+      "recollection_created": false,
+      "seconds": 8.0
+    },
+    {
+      "turn_index": 2,
+      "message": "你还记得我叫什么、在哪个城市做什么工作吗？",
+      "reply": "记得：周岚，在成都做数据分析。",
+      "trace": [],
+      "window_progress": 2,
+      "window_size": 5,
+      "recollection_created": false,
+      "seconds": 7.9
+    },
+    {
+      "turn_index": 3,
+      "message": "我最近在准备转岗，目标是成为一名大模型应用工程师。",
+      "reply": "好的，这个目标已经记下了。要不要我帮你列一下从数据分析转大模型应用工程师的学习路线？",
+      "trace": [
+        {
+          "phase": "start",
+          "label": "更新人物画像",
+          "layer": "core",
+          "detail": "append"
+        },
+        {
+          "phase": "end",
+          "label": "更新人物画像",
+          "ok": true,
+          "summary": "已写入 Redis 工作副本"
+        },
+        {
+          "phase": "start",
+          "label": "检索回溯记忆",
+          "layer": "recollection",
+          "detail": "转岗 大模型 职业规划"
+        },
+        {
+          "phase": "end",
+          "label": "检索回溯记忆",
+          "ok": true,
+          "summary": "命中 0 条"
+        }
+      ],
+      "window_progress": 3,
+      "window_size": 5,
+      "recollection_created": false,
+      "seconds": 10.4
+    },
+    {
+      "turn_index": 4,
+      "message": "帮我记住：我每周三晚上有英语课。",
+      "reply": "已记住：每周三晚上有英语课。",
+      "trace": [
+        {
+          "phase": "start",
+          "label": "更新人物画像",
+          "layer": "core",
+          "detail": "append"
+        },
+        {
+          "phase": "end",
+          "label": "更新人物画像",
+          "ok": true,
+          "summary": "已写入 Redis 工作副本"
+        }
+      ],
+      "window_progress": 4,
+      "window_size": 5,
+      "recollection_created": false,
+      "seconds": 5.4
+    },
+    {
+      "turn_index": 5,
+      "message": "我们刚才聊了哪些关于我的目标和固定安排？",
+      "reply": "目标与固定安排有两条：\n\n| 类型 | 内容 |\n|---|---|\n| 目标 | 转岗，成为大模型应用工程师 |\n| 固定安排 | 每周三晚上有英语课 |\n\n（这两条记在人物画像里；阶段摘要还没生成。）",
+      "trace": [
+        {
+          "phase": "start",
+          "label": "检索回溯记忆",
+          "layer": "recollection",
+          "detail": "周岚 目标 转岗 大模型应用工程师 每周三英语课"
+        },
+        {
+          "phase": "end",
+          "label": "检索回溯记忆",
+          "ok": true,
+          "summary": "命中 0 条"
+        }
+      ],
+      "window_progress": 0,
+      "window_size": 5,
+      "recollection_created": true,
+      "seconds": 11.5
+    },
+    {
+      "turn_index": 1,
+      "message": "请更新我的画像：我下个月要开始学习 Rust，这是我今年的新目标。",
+      "reply": "已记下 ✅\n\n- 目标：准备转岗，成为大模型应用工程师\n- 新增目标：下个月开始学习 Rust（今年新增）\n\n画像已更新，会话结束时自动回写。",
+      "trace": [
+        {
+          "phase": "start",
+          "label": "更新人物画像",
+          "layer": "core",
+          "detail": "append"
+        },
+        {
+          "phase": "end",
+          "label": "更新人物画像",
+          "ok": true,
+          "summary": "已写入 Redis 工作副本"
+        }
+      ],
+      "window_progress": 1,
+      "window_size": 5,
+      "recollection_created": false,
+      "seconds": 7.8
+    }
+  ],
+  "searches": {
+    "recollection_1": {
+      "layer": "recollection",
+      "query": "周岚 的目标和每周安排",
+      "count": 1,
+      "results": [
+        {
+          "memory_id": "17980565639380000000018d5dcb15465d",
+          "summary": "- 用户身份：周岚，在成都从事数据分析。\n- 回答偏好：要求回答尽量简洁；做对比时使用表格。\n- 职业目标：最近在准备转岗，目标是成为大模型应用工程师。\n- 固定安排：每周三晚上有英语课。\n- 已确认记忆：上述身份、目标与固定安排均已记入人物画像；助手曾询问是否需要列出从数据分析转大模型应用工程师的学习路线，用户尚未回应。\n- 待办与未解决问题：是否生成该学习的路线、具体转岗计划与方法尚未展开讨论；阶段摘要尚未生成。",
+          "turn_start": 1,
+          "turn_end": 5,
+          "session_id": "ccbc94a54df94e3fae2da86b4975a327",
+          "created_at": 1798056563,
+          "score": 0.6387
+        }
+      ]
+    },
+    "archive_english": {
+      "layer": "archive",
+      "query": "每周三晚上英语课",
+      "count": 3,
+      "results": [
+        {
+          "memory_id": "ccbc94a54df94e3fae2da86b4975a327:0004:assistant",
+          "role": "assistant",
+          "content": "已记住：每周三晚上有英语课。",
+          "turn_index": 4,
+          "session_id": "ccbc94a54df94e3fae2da86b4975a327",
+          "created_at": 1798056551,
+          "score": 0.8714
+        },
+        {
+          "memory_id": "ccbc94a54df94e3fae2da86b4975a327:0004:user",
+          "role": "user",
+          "content": "帮我记住：我每周三晚上有英语课。",
+          "turn_index": 4,
+          "session_id": "ccbc94a54df94e3fae2da86b4975a327",
+          "created_at": 1798056551,
+          "score": 0.8138
+        },
+        {
+          "memory_id": "ccbc94a54df94e3fae2da86b4975a327:0005:assistant",
+          "role": "assistant",
+          "content": "目标与固定安排有两条：\n\n| 类型 | 内容 |\n|---|---|\n| 目标 | 转岗，成为大模型应用工程师 |\n| 固定安排 | 每周三晚上有英语课 |\n\n（这两条记在人物画像里；阶段摘要还没生成。）",
+          "turn_index": 5,
+          "session_id": "ccbc94a54df94e3fae2da86b4975a327",
+          "created_at": 1798056557,
+          "score": 0.4964
+        }
+      ]
+    },
+    "recollection_2": {
+      "layer": "recollection",
+      "query": "周岚 Rust 学习目标 每周安排",
+      "count": 2,
+      "results": [
+        {
+          "memory_id": "179805657862900001d7f081823e62450f",
+          "summary": "- 用户身份：周岚，在成都从事数据分析。\n- 回答偏好：回答须尽量简洁；做对比时使用表格。\n- 职业目标：正在准备转岗，目标是成为大模型应用工程师。\n- 新增目标：下个月开始学习 Rust，这是今年新定的目标，已更新记入人物画像。\n- 固定安排：每周三晚上有英语课。\n- 已确认记忆：身份、职业目标、Rust 学习目标及固定安排均已记入人物画像；画像在会话结束时自动回写。\n- 待办与未解决问题：助手曾询问是否需要列出从数据分析转大模型应用工程师的学习路线，用户仍未回应；具体转岗计划、学习方法，以及 Rust 学习如何与转岗目标衔接，均尚未展开讨论；阶段摘要尚未生成。",
+          "turn_start": 1,
+          "turn_end": 1,
+          "session_id": "6e660b2b1019415485e600c1e88b17bf",
+          "created_at": 1798056578,
+          "score": 0.7195
+        },
+        {
+          "memory_id": "17980565639380000000018d5dcb15465d",
+          "summary": "- 用户身份：周岚，在成都从事数据分析。\n- 回答偏好：要求回答尽量简洁；做对比时使用表格。\n- 职业目标：最近在准备转岗，目标是成为大模型应用工程师。\n- 固定安排：每周三晚上有英语课。\n- 已确认记忆：上述身份、目标与固定安排均已记入人物画像；助手曾询问是否需要列出从数据分析转大模型应用工程师的学习路线，用户尚未回应。\n- 待办与未解决问题：是否生成该学习的路线、具体转岗计划与方法尚未展开讨论；阶段摘要尚未生成。",
+          "turn_start": 1,
+          "turn_end": 5,
+          "session_id": "ccbc94a54df94e3fae2da86b4975a327",
+          "created_at": 1798056563,
+          "score": 0.5846
+        }
+      ]
+    }
+  },
+  "health": {
+    "status": "ok",
+    "provider": "opencode",
+    "llm_model": "deepseek-v4.1-flash",
+    "embedding_model": "qwen3-embedding-8b",
+    "embedding_dim": 1024,
+    "recollection_window": 5
+  },
+  "end_session_1": {
+    "session_id": "ccbc94a54df94e3fae2da86b4975a327",
+    "user_id": "smoke_mem_040841",
+    "turns": 5,
+    "persona_flushed": true,
+    "core_version": 2,
+    "final_recollection_id": null
+  },
+  "end_session_2": {
+    "session_id": "6e660b2b1019415485e600c1e88b17bf",
+    "user_id": "smoke_mem_040841",
+    "turns": 1,
+    "persona_flushed": true,
+    "core_version": 3,
+    "final_recollection_id": "179805657862900001d7f081823e62450f"
+  },
+  "end_session_3": {
+    "session_id": "3cd7548d383644e9a59ccb87eddb8bcc",
+    "user_id": "smoke_mem_040841",
+    "turns": 0,
+    "persona_flushed": false,
+    "core_version": null,
+    "final_recollection_id": null
+  },
+  "end_session_other": {
+    "session_id": "254d59986df547f3a78d63a5c66b06f3",
+    "user_id": "smoke_other_040841",
+    "turns": 0,
+    "persona_flushed": false,
+    "core_version": null,
+    "final_recollection_id": null
+  },
+  "session_ids": {
+    "s1": "ccbc94a54df94e3fae2da86b4975a327",
+    "s2": "6e660b2b1019415485e600c1e88b17bf",
+    "s3": "3cd7548d383644e9a59ccb87eddb8bcc",
+    "other": "254d59986df547f3a78d63a5c66b06f3"
+  },
+  "api_smoke_passed": true,
+  "finished_at": "2026-12-24T04:10:29",
+  "ui_smoke": {
+    "steps": [
+      {
+        "name": "UI1 欢迎页加载 + 显示 opencode 模型信息",
+        "ok": true,
+        "detail": "opencode · deepseek-v4.1-flash · qwen3-embedding-8b"
+      },
+      {
+        "name": "UI2 新会话从 PG 加载 version=3 人物画像到侧栏（周岚 / 成都 / Rust）",
+        "ok": true,
+        "detail": "周岚，成都数据分析师，偏好简洁回答、对比用表格。 | 偏好 | 希望回答尽量简洁 | 做对比时用表格呈现 | 背景与经历 | 姓名周岚，在成都从事数据分析工作 | 目标 | 准备转岗，目标是成为大模型应用工程师 | 下个月开始学习 Rust（今年新增目标） | 性格与沟通风格 | 沟通偏好简洁直接 | 其他稳定事实 | 每周三晚上有英语课"
+      },
+      {
+        "name": "UI3 侧栏归档检索命中历史原话",
+        "ok": true,
+        "detail": "count=5; first=助手回复 · 第 4 轮 | 相似度 0.83 |  | 已记住：每周三晚上有英语课。"
+      },
+      {
+        "name": "UI4 浏览器真实对话回复正确（提到英语课）",
+        "ok": true,
+        "detail": "{\"reply\": \"每周三晚上是英语课。\", \"meta\": \"第 1 轮 | 已归档 | 回溯窗口 1/5\", \"trace\": []}"
+      },
+      {
+        "name": "UI5 对话完成后前端展示归档/窗口/画像 meta 与记忆工具 trace（如有）",
+        "ok": true,
+        "detail": "第 1 轮 | 已归档 | 回溯窗口 1/5"
+      },
+      {
+        "name": "UI6 发送后侧栏窗口进度更新（1/5）",
+        "ok": true,
+        "detail": "turns=1, progress=1/5"
+      },
+      {
+        "name": "UI7 结束会话按钮正常：提示已结束并显示回写/收尾结果",
+        "ok": true,
+        "detail": "{\"ended_bar\": \"会话已结束，人物画像已处理，Redis 工作区已清理 | 开始新会话\", \"system_notice\": \"会话已结束：共 1 轮 · 核心记忆无变更，未回写 PostgreSQL · 已生成收尾回溯记忆\"}"
+      },
+      {
+        "name": "UI8 浏览器无 console error / page error",
+        "ok": true,
+        "detail": "{\"console\": [], \"page\": []}"
+      }
+    ],
+    "console_errors": [],
+    "page_errors": [],
+    "screenshot": "records/evidence/20261224-记忆冒烟测试-ui.png",
+    "session_summary": {
+      "ended_bar": "会话已结束，人物画像已处理，Redis 工作区已清理 | 开始新会话",
+      "system_notice": "会话已结束：共 1 轮 · 核心记忆无变更，未回写 PostgreSQL · 已生成收尾回溯记忆"
+    },
+    "passed": true,
+    "finished_at": "2026-12-24T04:10:14"
+  },
+  "cleanup": {
+    "users": [
+      "smoke_mem_040841",
+      "smoke_other_040841"
+    ],
+    "pg_deleted": {
+      "smoke_mem_040841": 1,
+      "smoke_other_040841": 1
+    },
+    "redis_deleted_keys": {
+      "smoke_mem_040841": [
+        "memory:summary:latest:smoke_mem_040841"
+      ],
+      "smoke_other_040841": []
+    },
+    "milvus_deleted": {
+      "smoke_mem_040841": {
+        "recollection_memory": {
+          "before": 3,
+          "delete_result": {
+            "delete_count": 3,
+            "cost": 0
+          },
+          "after": 0
+        },
+        "archive_memory": {
+          "before": 14,
+          "delete_result": {
+            "delete_count": 14,
+            "cost": 0
+          },
+          "after": 0
+        }
+      },
+      "smoke_other_040841": {
+        "recollection_memory": {
+          "before": 0,
+          "delete_result": {
+            "delete_count": 0,
+            "cost": 0
+          },
+          "after": 0
+        },
+        "archive_memory": {
+          "before": 0,
+          "delete_result": {
+            "delete_count": 0,
+            "cost": 0
+          },
+          "after": 0
+        }
+      }
+    },
+    "post_check": {
+      "pg_smoke_mem_040841": 0,
+      "pg_smoke_other_040841": 0,
+      "redis_smoke_mem_040841": 0,
+      "redis_smoke_other_040841": 0
+    },
+    "remaining_pg_users": [
+      "live_smoke",
+      "mobile_demo"
+    ],
+    "verified": true,
+    "note": "smoke_other 用户仅用于用户隔离验证，没有产生任何记忆写入（Milvus before=0 属预期）；smoke_mem 主测试用户在 Milvus 中删除 3 条回溯 + 14 条归档，PG/Redis/Milvus 后置查询均为 0。"
+  }
+}
