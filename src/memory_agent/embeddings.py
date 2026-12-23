@@ -32,12 +32,21 @@ class OpenAIEmbedder:
         send_dimensions: bool = True,
         timeout: float = 60.0,
         max_retries: int = 2,
+        extra_headers: dict[str, str] | None = None,
     ) -> None:
         if not api_key:
             raise EmbeddingError("缺少向量化 API Key：请配置 EMBEDDING_API_KEY 或 LLM_API_KEY")
         if dim <= 0:
             raise EmbeddingError("EMBEDDING_DIM 必须大于 0")
-        self._client = OpenAI(api_key=api_key, base_url=base_url, timeout=timeout, max_retries=max_retries)
+        client_kwargs: dict = {
+            "api_key": api_key,
+            "base_url": base_url,
+            "timeout": timeout,
+            "max_retries": max_retries,
+        }
+        if extra_headers:
+            client_kwargs["default_headers"] = dict(extra_headers)
+        self._client = OpenAI(**client_kwargs)
         self.model = model
         self._dim = int(dim)
         self.send_dimensions = send_dimensions

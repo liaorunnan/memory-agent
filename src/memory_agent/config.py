@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     llm_model: str = "gpt-4o-mini"
     llm_temperature: float = 0.3
     llm_timeout_seconds: float = Field(default=60.0, gt=0)
+    # opencode 网关要求请求头 x-opencode-session；其他兼容端点可留空
+    llm_session: str = ""
 
     # Embedding（OpenAI 兼容 embeddings；key/base_url 留空则复用 LLM 配置）
     embedding_api_key: str = ""
@@ -49,6 +51,10 @@ class Settings(BaseSettings):
     agent_max_tool_rounds: int = Field(default=6, ge=0)
     agent_history_max_turns: int = Field(default=50, ge=1)
     log_level: str = "INFO"
+
+    # Web 前端对话框
+    web_host: str = "127.0.0.1"
+    web_port: int = Field(default=8000, ge=1, le=65535)
 
     @property
     def resolved_embedding_api_key(self) -> str:

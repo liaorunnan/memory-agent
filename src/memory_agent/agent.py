@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -9,6 +11,20 @@ from .memory_manager import MemoryManager
 from .models import SessionEndResult, SessionStartResult
 from .prompts import build_agent_system_prompt
 from .tools import MemoryToolbox
+
+logger = logging.getLogger(__name__)
+
+EventObserver = Callable[[dict[str, Any]], None]
+
+
+def _notify(observer: EventObserver | None, event: dict[str, Any]) -> None:
+    """向观察者广播事件；观察者异常不影响对话主流程。"""
+    if observer is None:
+        return
+    try:
+        observer(event)
+    except Exception:  # pragma: no cover - 防御性兜底
+        logger.warning("事件观察者抛出异常", exc_info=True)
 
 
 @dataclass
@@ -62,7 +78,20 @@ class MemoryAgent:
         )
         return {"role": "system", "content": content}
 
-    def chat(self, session: AgentSession, user_message: str) -> str:
+    def chat(
+        self,
+        session: AgentSession,
+        user_message: str,
+        observer: EventObserver | None = None,
+    ) -> str:
+        """发送一条用户消息并返回助手回复。
+
+        observer 可选回调，用于实时观察本轮事件：
+          - {"type": "thinking", "round": int}
+          - {"type": "tool_call", "name": str, "arguments": str}
+          - {"type": "tool_result", "name": str, "arguments": str, "result": str}
+          - {"type": "turn_recorded", "turn_index": int, "archive_ids": [...], "recollection_ids": [...]}
+        """
         if not isinstance(user_message, str) or not user_message.strip():
             raise ValueError("user_message 不能为空")
 
@@ -75,6 +104,7 @@ class MemoryAgent:
 
         final_answer: str | None = None
         for round_index in range(self.max_tool_rounds + 1):
+            _notify(observer, {"type": "thinking", "round": round_index})
             response = self.llm.chat(messages, tools=toolbox.schemas())
 
             if response.tool_calls and round_index < self.max_tool_rounds:
@@ -93,7 +123,20 @@ class MemoryAgent:
                     }
                 )
                 for call in response.tool_calls:
+                    _notify(
+                        observer,
+                        {"type": "tool_call", "name": call.name, "arguments": call.arguments},
+                    )
                     result = toolbox.dispatch(call.name, call.arguments)
+                    _notify(
+                        observer,
+                        {
+                            "type": "tool_result",
+                            "name": call.name,
+                            "arguments": call.arguments,
+                            "result": result,
+                        },
+                    )
                     messages.append(
                         {
                             "role": "tool",
@@ -119,7 +162,8 @@ class MemoryAgent:
             raise AgentLoopError("Agent 未能生成最终回答")
 
         # 自动归档完整对话 + 推进回溯窗口
-        self.manager.record_turn(session.session_id, user_message, final_answer)
+        turn_result = self.manager.record_turn(session.session_id, user_message, final_answer)
+        _notify(observer, {"type": "turn_recorded", **turn_result.model_dump()})
 
         session.history.append({"role": "user", "content": user_message})
         session.history.append({"role": "assistant", "content": final_answer})

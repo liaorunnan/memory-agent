@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="MemoryAgent —— 具备核心记忆、回溯记忆与归档记忆的三层记忆智能体">
+  <title>MemoryAgent · 三层记忆智能体</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/styles.css?v=1">
+</head>
+<body>
+  <!-- 内联 SVG 图标库（离线可用，不依赖外部资源） -->
+  <svg class="svg-sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="icon-logo" viewBox="0 0 40 40">
+      <path d="M20 5.5 35 13.6 20 21.7 5 13.6 20 5.5Z" fill="currentColor"/>
+      <path d="M5 20.4 20 28.5l15-8.1" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" opacity=".62"/>
+      <path d="M5 27.2 20 35.3l15-8.1" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" opacity=".34"/>
+    </symbol>
+    <symbol id="icon-send" viewBox="0 0 24 24">
+      <path d="M12 19V5M6 11l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="icon-plus" viewBox="0 0 24 24">
+      <path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="icon-search" viewBox="0 0 24 24">
+      <circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/>
+      <path d="m16 16 4.2 4.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="icon-refresh" viewBox="0 0 24 24">
+      <path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="icon-menu" viewBox="0 0 24 24">
+      <path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="icon-close" viewBox="0 0 24 24">
+      <path d="m6 6 12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="icon-check" viewBox="0 0 24 24">
+      <path d="m5 12.5 4.2 4.2L19 6.8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="icon-spark" viewBox="0 0 24 24">
+      <path d="M12 3.5 14 9.6l6.1 2.1-6.1 2.1L12 20l-2-6.2-6.1-2.1L10 9.6 12 3.5Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="icon-user" viewBox="0 0 24 24">
+      <circle cx="12" cy="8.2" r="3.6" fill="none" stroke="currentColor" stroke-width="2"/>
+      <path d="M4.8 20c.6-3.6 3.4-5.6 7.2-5.6s6.6 2 7.2 5.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="icon-arrow-right" viewBox="0 0 24 24">
+      <path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="icon-power" viewBox="0 0 24 24">
+      <path d="M12 4v8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+      <path d="M7.2 7.4a7.5 7.5 0 1 0 9.6 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="icon-layers" viewBox="0 0 24 24">
+      <path d="m12 4 8.5 4.5L12 13 3.5 8.5 12 4Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+      <path d="m4 12.5 8 4.3 8-4.3M4 16.5l8 4.3 8-4.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="icon-alert" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/>
+      <path d="M12 7.8v5.1M12 16.2v.2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+    </symbol>
+  </svg>
+
+  <!-- ======================= 欢迎页 ======================= -->
+  <div id="welcome-view" class="welcome-view">
+    <div class="ambient ambient-a"></div>
+    <div class="ambient ambient-b"></div>
+    <div class="ambient ambient-c"></div>
+
+    <main class="welcome-card">
+      <div class="welcome-brand">
+        <div class="brand-mark brand-mark-lg"><svg viewBox="0 0 40 40"><use href="#icon-logo"/></svg></div>
+        <div>
+          <div class="eyebrow">PERSONAL MEMORY AGENT</div>
+          <h1>Memory<span>Agent</span></h1>
+        </div>
+      </div>
+
+      <p class="welcome-lead">一个会记住你的 AI 助手：人物画像常驻上下文，阶段总结随时回溯，完整对话永久归档。</p>
+
+      <div class="layer-grid">
+        <article class="layer-card layer-core">
+          <div class="layer-card-head"><span class="layer-icon"><svg viewBox="0 0 24 24"><use href="#icon-spark"/></svg></span><span class="layer-kicker">CORE MEMORY</span></div>
+          <h3>核心记忆</h3>
+          <p>人物画像保存在 PostgreSQL，会话期间在 Redis 实时更新，<strong>每一轮对话都完整注入上下文</strong>，会话结束自动回写。</p>
+          <div class="layer-storage">PostgreSQL · Redis</div>
+        </article>
+        <article class="layer-card layer-recollection">
+          <div class="layer-card-head"><span class="layer-icon"><svg viewBox="0 0 24 24"><use href="#icon-refresh"/></svg></span><span class="layer-kicker">RECOLLECTION</span></div>
+          <h3>回溯记忆</h3>
+          <p>每 <strong>5 轮对话</strong>自动把「上一轮总结 + 最近 5 轮」压缩成阶段摘要，向量化写入 Milvus，按语义快速回忆。</p>
+          <div class="layer-storage">Milvus · 向量检索</div>
+        </article>
+        <article class="layer-card layer-archive">
+          <div class="layer-card-head"><span class="layer-icon"><svg viewBox="0 0 24 24"><use href="#icon-layers"/></svg></span><span class="layer-kicker">ARCHIVE</span></div>
+          <h3>归档记忆</h3>
+          <p>每轮 user / assistant 原话逐条向量化写入 Milvus，保留完整对话记录，需要时可以查回<strong>精确原话</strong>。</p>
+          <div class="layer-storage">Milvus · 完整对话</div>
+        </article>
+      </div>
+
+      <form id="start-form" class="start-form" autocomplete="off">
+        <label for="user-id-input">以哪个用户身份开始对话？</label>
+        <div class="start-row">
+          <div class="input-wrap">
+            <svg viewBox="0 0 24 24"><use href="#icon-user"/></svg>
+            <input id="user-id-input" name="user_id" type="text" maxlength="64" placeholder="例如 alice" value="alice" spellcheck="false" autocomplete="off">
+          </div>
+          <button type="submit" id="start-btn" class="btn btn-primary btn-lg">
+            开始对话
+            <svg viewBox="0 0 24 24"><use href="#icon-arrow-right"/></svg>
+          </button>
+        </div>
+        <p class="form-hint">会话中的人物画像保存在 Redis 工作副本，结束时自动回写到 PostgreSQL。建议先自我介绍，聊满 5 轮体验回溯记忆。</p>
+        <p id="welcome-error" class="welcome-error" role="alert" hidden></p>
+      </form>
+
+      <div class="welcome-footer">
+        <span class="model-chip" id="welcome-model"><span class="live-dot"></span><span>正在连接后端…</span></span>
+        <span class="welcome-tip">由 <strong>opencode</strong> 网关提供模型与向量化能力</span>
+      </div>
+    </main>
+  </div>
+
+  <!-- ======================= 对话工作台 ======================= -->
+  <div id="workspace-view" class="workspace-view" hidden>
+    <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+
+    <aside id="sidebar" class="sidebar" aria-label="记忆面板">
+      <div class="sidebar-brand">
+        <div class="brand-mark"><svg viewBox="0 0 40 40"><use href="#icon-logo"/></svg></div>
+        <div class="brand-copy">
+          <strong>MemoryAgent</strong>
+          <span>三层记忆工作台</span>
+        </div>
+        <button id="sidebar-close" class="icon-btn sidebar-close" type="button" aria-label="关闭记忆面板">
+          <svg viewBox="0 0 24 24"><use href="#icon-close"/></svg>
+        </button>
+      </div>
+
+      <div class="sidebar-scroll">
+        <section class="panel session-panel">
+          <div class="session-head">
+            <div class="avatar" id="user-avatar">A</div>
+            <div class="session-id">
+              <strong id="sidebar-user">alice</strong>
+              <span id="sidebar-session">会话 —</span>
+            </div>
+            <span id="session-status" class="status-pill running"><span class="status-dot"></span>进行中</span>
+          </div>
+          <div class="stats-row">
+            <div class="stat">
+              <span class="stat-label">对话轮次</span>
+              <span class="stat-value" id="stat-turns">0</span>
+            </div>
+            <div class="stat">
+              <span class="stat-label">回溯窗口</span>
+              <span class="stat-value"><span id="stat-progress">0</span><small> / <span id="stat-window">5</span></small></span>
+            </div>
+          </div>
+          <div class="progress" role="progressbar" aria-label="回溯窗口进度" aria-valuemin="0" aria-valuemax="5" aria-valuenow="0" id="window-progress">
+            <div id="window-bar" class="progress-bar" style="width:0%"></div>
+          </div>
+          <p class="progress-caption" id="window-caption">回溯窗口 0 / 5</p>
+        </section>
+
+        <section class="panel persona-panel">
+          <div class="panel-head">
+            <div class="panel-title"><span class="layer-dot dot-core"></span><span>核心记忆 · 人物画像</span></div>
+            <span class="mini-tag">Redis 工作副本</span>
+          </div>
+          <div id="persona-content" class="persona-content"></div>
+          <p class="panel-foot">每轮对话自动注入上下文 · 结束会话回写 PG</p>
+        </section>
+
+        <section class="panel search-panel">
+          <div class="panel-head">
+            <div class="panel-title"><span class="layer-dot dot-archive"></span><span>记忆检索</span></div>
+            <span class="mini-tag">Milvus</span>
+          </div>
+          <div class="segmented" role="tablist" aria-label="选择要检索的记忆层">
+            <button type="button" class="seg-btn active" data-layer="recollection" role="tab" aria-selected="true">回溯记忆</button>
+            <button type="button" class="seg-btn" data-layer="archive" role="tab" aria-selected="false">归档记忆</button>
+          </div>
+          <form id="search-form" class="search-form" autocomplete="off">
+            <div class="search-input-wrap">
+              <svg viewBox="0 0 24 24"><use href="#icon-search"/></svg>
+              <input id="search-input" type="text" maxlength="200" placeholder="搜索历史阶段总结…" aria-label="记忆检索关键词">
+            </div>
+            <button id="search-btn" type="submit" class="btn btn-subtle">检索</button>
+          </form>
+          <div id="search-results" class="search-results">
+            <p class="search-placeholder">输入关键词，检索 Milvus 中的历史记忆</p>
+          </div>
+        </section>
+      </div>
+
+      <div class="sidebar-actions">
+        <button id="end-session-btn" type="button" class="btn btn-secondary">
+          <svg viewBox="0 0 24 24"><use href="#icon-power"/></svg>
+          结束会话并回写 PG
+        </button>
+        <button id="new-session-btn" type="button" class="btn btn-ghost">
+          <svg viewBox="0 0 24 24"><use href="#icon-plus"/></svg>
+          新建会话
+        </button>
+      </div>
+      <div class="sidebar-legend">
+        <span><i class="layer-dot dot-core"></i>核心 · PG + Redis</span>
+        <span><i class="layer-dot dot-recollection"></i>回溯 · Milvus</span>
+        <span><i class="layer-dot dot-archive"></i>归档 · Milvus</span>
+      </div>
+    </aside>
+
+    <main class="chat-main">
+      <header class="chat-header">
+        <div class="chat-header-left">
+          <button id="menu-btn" class="icon-btn menu-btn" type="button" aria-label="打开记忆面板">
+            <svg viewBox="0 0 24 24"><use href="#icon-menu"/></svg>
+          </button>
+          <div>
+            <h2>对话</h2>
+            <p id="header-subtitle">与你的个人记忆助手聊天</p>
+          </div>
+        </div>
+        <div class="chat-header-right">
+          <span class="model-pill" id="model-pill"><span class="live-dot"></span><span>opencode</span></span>
+          <button id="new-session-top-btn" class="btn btn-ghost btn-sm" type="button">
+            <svg viewBox="0 0 24 24"><use href="#icon-plus"/></svg>
+            新会话
+          </button>
+        </div>
+      </header>
+
+      <div id="chat-scroll" class="chat-scroll">
+        <div id="messages" class="messages" aria-live="polite"></div>
+      </div>
+
+      <div class="composer-wrap">
+        <div id="composer-box" class="composer-box">
+          <textarea id="composer-input" rows="1" maxlength="20000" placeholder="和 MemoryAgent 聊聊…（Enter 发送，Shift + Enter 换行）" autocomplete="off" aria-label="输入消息"></textarea>
+          <button id="send-btn" type="button" class="send-btn" aria-label="发送消息" disabled>
+            <svg viewBox="0 0 24 24"><use href="#icon-send"/></svg>
+          </button>
+        </div>
+        <div id="ended-bar" class="ended-bar" hidden>
+          <span class="ended-text"><svg viewBox="0 0 24 24"><use href="#icon-check"/></svg>会话已结束，人物画像已处理，Redis 工作区已清理</span>
+          <button id="restart-btn" type="button" class="btn btn-primary btn-sm">开始新会话</button>
+        </div>
+        <div class="composer-hint">
+          <span><i class="layer-dot dot-core"></i>人物画像每轮注入上下文</span>
+          <span><i class="layer-dot dot-recollection"></i>每 5 轮自动回溯总结</span>
+          <span><i class="layer-dot dot-archive"></i>完整对话自动归档</span>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+  <script src="/static/app.js?v=1" defer></script>
+</body>
+</html>

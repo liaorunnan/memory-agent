@@ -172,6 +172,30 @@ def test_agent_raises_when_tool_rounds_exhausted_and_does_not_archive(stack: Sim
     assert stack.working.get_session(session.session_id).turn_count == 0
 
 
+def test_agent_observer_emits_tool_and_turn_events(stack: SimpleNamespace) -> None:
+    llm = FakeLLM(
+        [
+            tool_call_response("c1", "core_memory_get", {}),
+            LLMResponse(content="完成"),
+        ]
+    )
+    agent = MemoryAgent(stack.manager, llm)
+    session = agent.start_session("obs")
+    events: list[dict] = []
+
+    reply = agent.chat(session, "看看画像", events.append)
+
+    assert reply == "完成"
+    types = [event["type"] for event in events]
+    assert types == ["thinking", "tool_call", "tool_result", "thinking", "turn_recorded"]
+    assert events[1]["name"] == "core_memory_get"
+    result_payload = json.loads(events[2]["result"])
+    assert result_payload["persona"]["summary"] == ""
+    assert events[-1]["turn_index"] == 1
+    assert events[-1]["archive_ids"]
+    assert events[-1]["recollection_ids"] == []
+
+
 def test_agent_rejects_empty_message(stack: SimpleNamespace) -> None:
     agent = MemoryAgent(stack.manager, FakeLLM([]))
     session = agent.start_session("u5")

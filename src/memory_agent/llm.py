@@ -40,10 +40,19 @@ class OpenAIChatClient:
         temperature: float | None = 0.3,
         timeout: float = 60.0,
         max_retries: int = 2,
+        extra_headers: dict[str, str] | None = None,
     ) -> None:
         if not api_key:
             raise LLMError("缺少 LLM_API_KEY，请在 .env 或环境变量中配置（本地免鉴权服务可填 EMPTY）")
-        self._client = OpenAI(api_key=api_key, base_url=base_url, timeout=timeout, max_retries=max_retries)
+        client_kwargs: dict[str, Any] = {
+            "api_key": api_key,
+            "base_url": base_url,
+            "timeout": timeout,
+            "max_retries": max_retries,
+        }
+        if extra_headers:
+            client_kwargs["default_headers"] = dict(extra_headers)
+        self._client = OpenAI(**client_kwargs)
         self.model = model
         self.temperature = temperature
 

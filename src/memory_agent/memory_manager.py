@@ -101,6 +101,7 @@ class MemoryManager:
         self.summary_on_end = bool(summary_on_end)
         self.core_ttl_seconds = int(core_ttl_seconds)
         self.session_ttl_seconds = int(session_ttl_seconds)
+        self._closed = False
 
     # ------------------------------------------------------------ lifecycle
     def init_schema(self) -> None:
@@ -109,6 +110,9 @@ class MemoryManager:
         self.vector_store.init_schema(self.embedder.dim)
 
     def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
         for store in (self.core_store, self.working_store, self.vector_store):
             try:
                 store.close()
@@ -172,6 +176,11 @@ class MemoryManager:
         if session is None:
             raise SessionNotFoundError(f"会话不存在或已结束: {session_id}")
         return session
+
+    def get_recollection_progress(self, session_id: str) -> tuple[int, int]:
+        """返回当前会话回溯窗口进度：(已积累轮数, 窗口大小)。"""
+        self.get_session(session_id)
+        return len(self.working_store.get_buffer(session_id)), self.recollection_window
 
     def get_session_persona(self, session_id: str) -> Persona:
         """读取当前会话的人物画像（Redis 工作副本；缺失时从 PG 兜底恢复）。"""

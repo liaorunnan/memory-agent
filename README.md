@@ -1,8 +1,8 @@
 # memory-agent —— 三层记忆智能体
 
-> 核心记忆（人物画像，PostgreSQL + Redis 工作副本）· 回溯记忆（阶段总结，Milvus 向量化）· 归档记忆（完整对话，Milvus 向量化）
+> 核心记忆（人物画像，PostgreSQL + Redis 工作副本）· 回溯记忆（阶段总结，Milvus 向量化）· 归档记忆（完整对话，Milvus 向量化）· 自带 Web 前端对话框
 
-`memory-agent` 是一个可直接对话的长期记忆智能体工程：把用户记忆拆成三层职责清晰的存储，所有增删改查统一收口到 `MemoryManager`，再通过 function calling 工具交给 Agent 在每轮对话中自动读写。
+`memory-agent` 是一个可直接使用的长期记忆智能体工程：把用户记忆拆成三层职责清晰的存储，所有增删改查统一收口到 `MemoryManager`，再通过 function calling 工具交给 Agent 在每轮对话中自动读写。既提供命令行对话（`memory-agent`），也提供 Web 前端对话框（`memory-agent-web`，支持流式输出与记忆活动可视化）。
 
 ## 三层记忆
 
@@ -16,7 +16,8 @@
 
 ```mermaid
 flowchart TD
-    U[用户消息] --> A[MemoryAgent 对话循环]
+    U[用户 Web 对话框 / CLI] --> A[MemoryAgent 对话循环]
+    A <-->|SSE: tool_start / tool_end / final / done| UI[FastAPI + 原生前端]
     A -->|每轮读取并注入 system prompt| W[(Redis 工作区<br/>人物画像工作副本 / 会话状态 / 轮次缓冲 / 最近总结缓存)]
     A <-->|function calling| T[MemoryToolbox 工具集]
     T --> W
@@ -72,6 +73,52 @@ Agent 携带 7 个 function calling 工具，在对话中自动读写记忆：
 
 工具出错不会中断对话：`MemoryToolbox.dispatch()` 会把错误包装成 `{"error": "..."}` 回填给模型，让它自行纠正参数或换一种方式回答。
 
+## Web 前端对话框
+
+`memory-agent-web` 启动 FastAPI 服务并托管原生 HTML/CSS/JS 前端（无构建步骤、无外部 CDN 依赖、离线可用）：
+
+| 欢迎页 | 对话与记忆活动 | 记忆检索 |
+|---|---|---|
+| ![欢迎页](docs/assets/web-welcome.png) | ![对话](docs/assets/web-chat.png) | ![记忆检索](docs/assets/web-search.png) |
+
+主要功能：
+
+- **身份入口**：输入 `user_id` 开始会话；已有活跃会话可一键「新建会话」（后端自动收尾旧会话并回写人物画像）。
+- **流式对话**：`POST /api/sessions/{id}/chat/stream`（SSE）实时推送记忆工具活动与最终回答，前端渲染 Markdown（含表格、代码块、列表，全部先转义防 XSS）。
+- **记忆活动可视化**：气泡内按三层配色展示 `tool_start` / `tool_end` 记忆操作（如「更新人物画像 · 已写入 Redis 工作副本」「检索归档记忆 · 命中 3 条」），回答下方显示轮次、归档、回溯窗口进度与画像变化标签。
+- **侧栏记忆面板**：实时人物画像（Redis 工作副本）、对话轮次、回溯窗口进度条（如 2/5）、按层检索 Milvus（回溯摘要 / 归档原话，展示相似度、轮次与来源）、结束会话并回写 PG。
+- **会话恢复**：刷新页面自动用 `session_id` 拉取快照恢复历史消息、画像与窗口进度（服务进程重启后活跃会话丢失，持久记忆仍在 PG/Redis/Milvus 中，可重新开始会话）。
+- **响应式**：桌面双栏布局，窄屏自动切换为可滑出的侧栏抽屉。
+
+### 启动 Web 服务
+
+```bash
+memory-agent-web
+# 或：python -m memory_agent.server --host 127.0.0.1 --port 8000
+# 浏览器打开 http://127.0.0.1:8000
+# 接口文档（Swagger）：http://127.0.0.1:8000/api/docs
+```
+
+监听地址可通过 `WEB_HOST` / `WEB_PORT` 或 `--host` / `--port` 配置（默认 `127.0.0.1:8000`）。
+
+### HTTP / SSE 接口
+
+| 方法与路径 | 请求体 | 说明 |
+|------------|--------|------|
+| `GET /` | — | 前端页面 |
+| `GET /api/health` | — | 服务状态、provider、模型名、向量维度、回溯窗口大小 |
+| `POST /api/sessions` | `{"user_id": "alice"}` | 开始会话：PG→Redis 载入画像；同用户已有活跃会话会先自动结束（回写 PG）；返回会话快照 |
+| `GET /api/sessions/{id}` | — | 当前会话快照：画像、轮次、窗口进度、历史消息（刷新恢复用） |
+| `POST /api/sessions/{id}/chat` | `{"message": "..."}` | 非流式对话，返回 `reply`、`session`、`turn_index`、`recollection_created`、`tools` |
+| `POST /api/sessions/{id}/chat/stream` | `{"message": "..."}` | SSE 流式对话（事件见下表） |
+| `POST /api/sessions/{id}/search` | `{"layer": "recollection"\|"archive", "query": "...", "top_k": 5}` | 检索当前用户的回溯摘要或归档原话 |
+| `POST /api/sessions/{id}/end` | — | 结束会话：Redis 画像回写 PG、剩余轮次收尾总结、清理 Redis 工作区 |
+| `GET /api/docs` | — | Swagger UI |
+
+SSE 事件顺序：`status`（思考中）→ 若干 `tool_start` / `tool_end`（记忆工具开始/结束）→ `final`（最终回答）→ `done`（会话快照 + `turn_index` + `recollection_created`）；出错时发送 `error` 且本轮不归档。
+
+> 同一会话并发请求会返回 `409`；单个用户同时只保留一个活跃会话。`MemoryAgent.chat(session, message, observer=...)` 的 observer 事件会被服务端翻译为上述 SSE 事件。
+
 ## 快速开始
 
 ### 1. 启动依赖服务
@@ -100,50 +147,61 @@ source .venv/bin/activate
 pip install -e ".[dev]"
 ```
 
-### 3. 配置 `.env`
+### 3. 配置 `.env`（默认按 opencode 网关）
 
 ```bash
 cp .env.example .env
+# 或直接使用统一机密仓库中的完整配置（推荐）：
+# cp ../medical-secrets/memory-agent/app.env .env
 ```
 
-至少填写 `LLM_API_KEY`（OpenAI 兼容大模型）与向量化配置。`EMBEDDING_*` 留空时复用 LLM 的 key/base_url；若大模型供应商没有 embeddings 接口，请单独配置，例如通义千问：
+本项目默认对接 **opencode 网关**（OpenAI 兼容接口）：
 
 ```dotenv
-LLM_API_KEY=sk-xxx
-LLM_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
-LLM_MODEL=qwen-plus
+LLM_API_KEY=<opencode 网关密钥，来自 medical-secrets/memory-agent/app.env>
+LLM_BASE_URL=https://opencode.ai/inference/go/openai/v1
+LLM_MODEL=deepseek-v4.1-flash
+LLM_SESSION=ses_memory_agent_local   # 必填：opencode 网关要求请求头 x-opencode-session
 
-EMBEDDING_API_KEY=sk-xxx
-EMBEDDING_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
-EMBEDDING_MODEL=text-embedding-v3
+EMBEDDING_MODEL=qwen3-embedding-8b
 EMBEDDING_DIM=1024
+EMBEDDING_SEND_DIMENSIONS=true        # 网关支持 dimensions 参数，直接返回 1024 维
 ```
 
-> `EMBEDDING_DIM` 必须与 Milvus collection 的向量维度一致。首次 `init_schema` 会按该维度建 collection；修改维度后需重建 collection（或改 collection 名称），否则会抛出维度不匹配错误。
+要点：
+
+- opencode 网关要求每个请求携带 `x-opencode-session` 头（缺失返回 400）；`LLM_SESSION` 会同时注入 chat 与 embeddings 客户端。
+- `EMBEDDING_*` 留空时复用 LLM 的 key / base_url；`EMBEDDING_DIM=1024` 必须与 Milvus collection 维度一致。首次 `init_schema` 按该维度建集合；修改维度后需重建 collection（或改 collection 名称），否则报维度不匹配。
+- 也可换用其他 OpenAI 兼容供应商（如通义千问、OpenAI）：修改 `LLM_BASE_URL` / `LLM_MODEL`（其他端点可把 `LLM_SESSION` 留空），并单独配置 `EMBEDDING_API_KEY` / `EMBEDDING_BASE_URL` / `EMBEDDING_MODEL` / `EMBEDDING_DIM`。
+- 真实密钥只存本地 `.env` 或私有仓库 `liaorunnan/medical-secrets` 的 `memory-agent/` 子目录，禁止提交到本仓库。
 
 ### 4. 开始对话
 
 ```bash
+# Web 前端对话框（推荐）
+memory-agent-web
+# 打开 http://127.0.0.1:8000
+
+# 或命令行对话
 memory-agent --user-id alice
 # 或：python -m memory_agent.cli --user-id alice
 ```
 
-CLI 命令：`/persona` 查看当前 Redis 人物画像工作副本，`/help` 查看帮助，`/exit` 结束会话（回写核心记忆、收尾总结剩余轮次、清理 Redis 工作区）。
-
-最小程序化示例见 `examples/quickstart.py`。
+CLI 命令：`/persona` 查看当前 Redis 人物画像工作副本，`/help` 查看帮助，`/exit` 结束会话（回写核心记忆、收尾总结剩余轮次、清理 Redis 工作区）。最小程序化示例见 `examples/quickstart.py`。
 
 ## 测试
 
 ```bash
-# 单元测试（内存假实现，不依赖外部服务）
+# 单元 / 接口测试（内存假实现，不依赖外部服务）：34 passed, 1 skipped
 pytest
 
-# 真实 PostgreSQL / Redis / Milvus 集成测试（需先 docker compose up -d --wait）
+# 真实 PostgreSQL / Redis / Milvus 集成测试（需先 docker compose up -d --wait）：共 35 passed
 MEMORY_AGENT_RUN_INTEGRATION=1 pytest -q
 ```
 
-- 单元测试覆盖：人物画像补丁语义与渲染、会话生命周期与 PG 回写、每 5 轮回溯总结与跨窗口续写、剩余轮次收尾总结、Milvus 缓存失效兜底、三层 CRUD 与跨用户隔离、工具调用与错误回填、Agent 工具循环与工具轮数上限。
+- 单元测试覆盖：人物画像补丁语义与渲染、会话生命周期与 PG 回写、每 5 轮回溯总结与跨窗口续写、剩余轮次收尾总结、Milvus 缓存失效兜底、三层 CRUD 与跨用户隔离、工具调用与错误回填、Agent 工具循环 / 工具轮数上限 / observer 事件、Web API（会话创建/恢复/自动收尾、SSE 事件顺序与内容、非流式对话、记忆检索、错误事件与会话可继续性）。
 - 集成测试覆盖：真实 PG 建表/创建/回写；真实 Redis 工作副本、缓冲与清理；真实 Milvus 两个 collection 的建表、维度校验、upsert、标量过滤检索、最新回溯兜底、删除。
+- 真实 opencode 网关联调（`deepseek-v4.1-flash` 工具调用 + `qwen3-embedding-8b` 1024 维）与前端浏览器自动化验证结果记录在 `records/20261224-前端对话框与opencode接入.md`。
 
 ## 目录结构
 
@@ -153,7 +211,9 @@ memory-agent/
 ├── README.md
 ├── PITFALLS.md                # 踩坑记录（现象→原因→解决→预防）
 ├── RESOURCES.md               # 参考资料
-├── docs/ARCHITECTURE.md       # 数据模型 / Key / 时序 / 工具契约详解
+├── docs/
+│   ├── ARCHITECTURE.md        # 数据模型 / Key / 时序 / 工具契约 / Web 协议详解
+│   └── assets/                # 前端界面截图（README 用）
 ├── records/                   # 每次工作的记录（TEMPLATE.md 为模板）
 ├── deploy/init.sql            # PostgreSQL 初始化脚本
 ├── docker-compose.yml         # PG + Redis + Milvus（etcd / MinIO）
@@ -164,28 +224,32 @@ memory-agent/
 │   ├── config.py              # pydantic-settings 配置
 │   ├── models.py              # Persona / CoreMemory / RecollectionMemory / ArchiveMemory 等
 │   ├── prompts.py             # Agent 系统提示词 + 回溯总结提示词
-│   ├── llm.py                 # OpenAI 兼容 chat + tool calling
+│   ├── llm.py                 # OpenAI 兼容 chat + tool calling（支持 opencode session 头）
 │   ├── embeddings.py          # OpenAI 兼容 embeddings
 │   ├── summarizer.py          # LLMSummarizer
 │   ├── memory_manager.py      # 三层记忆统一 CRUD + 会话生命周期
 │   ├── tools.py               # 工具 schema 与 MemoryToolbox
-│   ├── agent.py               # MemoryAgent 对话循环
+│   ├── agent.py               # MemoryAgent 对话循环 + observer 事件
+│   ├── server.py              # FastAPI Web 服务：REST + SSE + 静态前端
 │   ├── bootstrap.py           # 按 Settings 组装真实组件
+│   ├── cli.py                 # 命令行对话
+│   ├── web/                   # 原生前端：index.html / styles.css / app.js / favicon.svg
 │   └── stores/
 │       ├── base.py            # CoreStore / WorkingStore / VectorStore 协议
 │       ├── pg_core.py         # PostgreSQL 核心记忆存储
 │       ├── redis_working.py   # Redis 工作区
 │       └── milvus_memory.py   # Milvus 回溯 + 归档存储
-└── tests/                     # 单元测试 + 真实存储集成测试
+└── tests/                     # 单元测试 + Web 接口测试 + 真实存储集成测试
 ```
 
 ## 设计边界与已知限制
 
-- **单用户单活跃会话**：人物画像工作副本按 `user_id` 存在 Redis `memory:core:{user_id}`；同一用户并发开启多个会话会共享并相互覆盖工作副本，当前按单会话串行使用设计。
+- **单用户单活跃会话**：人物画像工作副本按 `user_id` 存在 Redis `memory:core:{user_id}`；Web 服务在新建同用户会话时会先自动结束旧会话；同一用户多进程/多实例并发仍会互相覆盖工作副本，当前按单实例串行使用设计。
+- **Web 活跃会话在进程内**：`session_id → AgentSession + asyncio.Lock` 保存在服务进程内存；服务重启后未结束的会话无法通过 `GET /api/sessions/{id}` 恢复（Redis/PG/Milvus 中的记忆数据不受影响），前端会回到欢迎页重新开始会话。未主动结束的会话不会回写画像（Redis 工作副本保留至 TTL，直到下次 `start_session` 以 PG 覆盖）。
 - **核心记忆异常兜底**：会话中若 Redis 人物画像工作副本因异常过期，结束时会跳过回写并记录警告（不会用空画像覆盖 PG）；正常 TTL 为 `max(CORE_TTL_SECONDS, SESSION_TTL_SECONDS)`。
 - **摘要与归档长度上限**：回溯摘要 4000 字符、单条归档消息 12000 字符，超出会截断并加省略号；如业务需要更长内容可调整 `models.py` 中的常量并确认 Milvus 行大小限制。
 - **最新回溯兜底查询**：Redis 最近总结缓存丢失时从 Milvus 拉取该用户至多 16384 条回溯记忆并按 `(created_at, id)` 取最新；回溯记忆量极大时应改为独立索引/指针方案。
-- **LLM 调用失败**：工具轮数超过 `AGENT_MAX_TOOL_ROUNDS` 或 LLM 返回空回复会抛 `AgentLoopError`，本轮不会归档；需调用方决定重试或提示用户。
+- **LLM 调用失败**：工具轮数超过 `AGENT_MAX_TOOL_ROUNDS` 或 LLM 返回空回复会抛 `AgentLoopError`，本轮不会归档；Web 端通过 SSE `error` 事件展示错误，会话仍可继续下一条消息。
 - **归档新增由系统自动完成**：为避免 Agent 重复写或篡改原话，工具集没有暴露 `archive_append` / `archive_update`；如确需人工修正，可调用 `MemoryManager.update_archive` / `append_archive`。
 
 ## 档案与安全

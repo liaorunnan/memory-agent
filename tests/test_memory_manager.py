@@ -323,6 +323,22 @@ def test_recollection_and_archive_crud_with_ownership(stack: SimpleNamespace) ->
     assert len(manager.search_recollection("alice", "x", top_k=None) or []) == 0
 
 
+def test_recollection_progress_reports_buffer_window(stack: SimpleNamespace) -> None:
+    manager = stack.manager
+    sid = manager.start_session("progress-user").session_id
+    assert manager.get_recollection_progress(sid) == (0, 5)
+
+    _record_turns(manager, sid, 1, 4)
+    assert manager.get_recollection_progress(sid) == (4, 5)
+    manager.record_turn(sid, "第五轮", "回复五")
+    assert manager.get_recollection_progress(sid) == (0, 5)
+    manager.record_turn(sid, "第六轮", "回复六")
+    assert manager.get_recollection_progress(sid) == (1, 5)
+
+    with pytest.raises(SessionNotFoundError):
+        manager.get_recollection_progress("missing-session")
+
+
 def test_long_summary_and_long_archive_are_truncated_safely(stack: SimpleNamespace) -> None:
     manager = stack.manager
     rec = manager.save_recollection(

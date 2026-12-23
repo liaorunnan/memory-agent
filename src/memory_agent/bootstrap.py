@@ -12,6 +12,14 @@ from .stores.redis_working import RedisWorkingStore
 from .summarizer import LLMSummarizer
 
 
+def _extra_headers(settings: Settings) -> dict[str, str] | None:
+    """opencode 网关要求 x-opencode-session 头；其他端点配置了也会原样携带。"""
+    session = settings.llm_session.strip()
+    if not session:
+        return None
+    return {"x-opencode-session": session}
+
+
 def build_chat_client(settings: Settings) -> OpenAIChatClient:
     if not settings.llm_api_key:
         raise MemoryAgentError(
@@ -23,6 +31,7 @@ def build_chat_client(settings: Settings) -> OpenAIChatClient:
         model=settings.llm_model,
         temperature=settings.llm_temperature,
         timeout=settings.llm_timeout_seconds,
+        extra_headers=_extra_headers(settings),
     )
 
 
@@ -36,6 +45,7 @@ def build_embedder(settings: Settings) -> OpenAIEmbedder:
         dim=settings.embedding_dim,
         send_dimensions=settings.embedding_send_dimensions,
         timeout=settings.llm_timeout_seconds,
+        extra_headers=_extra_headers(settings),
     )
 
 

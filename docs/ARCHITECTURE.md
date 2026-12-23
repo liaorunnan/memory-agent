@@ -10,11 +10,13 @@
 | 数据模型 | `models.py` | `Persona`、`CoreMemory`、`RecollectionMemory`、`ArchiveMemory`、`DialogueTurn`、`SessionState` 及结果模型 |
 | `MemoryManager` | `memory_manager.py` | 三层记忆统一 CRUD + 会话生命周期（PG→Redis 载入、窗口总结、Redis→PG 回写） |
 | `MemoryToolbox` | `tools.py` | 7 个 function calling 工具 schema 与调度，错误转 JSON 回填 |
-| `MemoryAgent` | `agent.py` | 对话循环：每轮注入画像 → LLM + 工具循环 → 自动归档 / 推进回溯窗口 |
+| `MemoryAgent` | `agent.py` | 对话循环：每轮注入画像 → LLM + 工具循环 → 自动归档 / 推进回溯窗口；支持 observer 事件回调 |
 | `LLMSummarizer` | `summarizer.py` | 把「上一轮总结 + 最近 N 轮对话」压缩为回溯摘要 |
 | 存储适配 | `stores/pg_core.py`、`stores/redis_working.py`、`stores/milvus_memory.py` | 分别实现 `CoreStore`、`WorkingStore`、`VectorStore` 协议 |
-| 模型客户端 | `llm.py`、`embeddings.py` | OpenAI 兼容的 chat/tool calling 与 embeddings 客户端 |
+| 模型客户端 | `llm.py`、`embeddings.py` | OpenAI 兼容的 chat/tool calling 与 embeddings 客户端（支持 `extra_headers`，用于 opencode `x-opencode-session`） |
 | `bootstrap.py` / `cli.py` | 组装真实依赖 / 命令行对话 |
+| Web 服务 | `server.py` | FastAPI：会话注册表、REST + SSE 流式对话、记忆检索、静态前端托管 |
+| 前端页面 | `web/index.html`、`web/styles.css`、`web/app.js`、`web/favicon.svg` | 原生 HTML/CSS/JS 对话框：流式回复、记忆工具活动、人物画像侧栏、窗口进度、记忆检索、会话恢复 |
 
 ## 2. 数据模型
 
@@ -214,6 +216,7 @@ sequenceDiagram
 | | `delete_core_memory(user_id)` | 删除 PG 画像 |
 | 会话 | `start_session(user_id)` | 见 §4.1 |
 | | `get_session(session_id)` | 取 `SessionState`；不存在抛 `SessionNotFoundError` |
+| | `get_recollection_progress(session_id)` | 返回 `(已积累轮数, 窗口大小)` 供 UI 展示；会话不存在抛 `SessionNotFoundError` |
 | | `get_session_persona(session_id)` | 读 Redis 工作副本，缺失回退 PG |
 | | `update_session_persona(session_id, summary/append/remove/replace)` | 增量更新 Redis 工作副本并标记 dirty |
 | | `record_turn(session_id, user_text, assistant_text)` | 见 §4.3 |
@@ -265,6 +268,15 @@ sequenceDiagram
 
 工具交互消息不回填进 `session.history`（下一轮只保留最终问答），但画像与记忆已持久化，模型仍可通过工具重新检索。
 
+`chat(session, user_message, observer=None)` 支持可选事件回调（Web 服务端据此产生 SSE 事件，见 §11）：
+
+- `{"type": "thinking", "round": int}`：每次调用 LLM 前触发。
+- `{"type": "tool_call", "name": str, "arguments": str}`：执行工具前触发。
+- `{"type": "tool_result", "name": str, "arguments": str, "result": str}`：工具执行后触发（`result` 为工具返回的 JSON 字符串）。
+- `{"type": "turn_recorded", "turn_index": int, "archive_ids": [...], "recollection_ids": [...]}`：本轮归档与回溯窗口推进完成。
+
+观察者回调抛出的异常会被捕获并记 warning，不影响对话主流程。
+
 ### 7.2 System Prompt 结构
 
 `prompts.build_agent_system_prompt(persona_markdown, window)` 固定包含：
@@ -284,15 +296,16 @@ sequenceDiagram
 
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
-| `LLM_API_KEY` | 空（必填） | OpenAI 兼容大模型 Key |
-| `LLM_BASE_URL` | `https://api.openai.com/v1` | 兼容接口地址 |
-| `LLM_MODEL` | `gpt-4o-mini` | 对话与工具调用模型 |
+| `LLM_API_KEY` | 空（必填） | OpenAI 兼容大模型 Key（`.env.example` / 统一机密仓库为 opencode 网关密钥） |
+| `LLM_BASE_URL` | `https://api.openai.com/v1` | 兼容接口地址（`.env.example` 默认指向 opencode 网关 `https://opencode.ai/inference/go/openai/v1`） |
+| `LLM_MODEL` | `gpt-4o-mini` | 对话与工具调用模型（opencode 示例 `deepseek-v4.1-flash`） |
+| `LLM_SESSION` | 空 | opencode 网关必填：以 `x-opencode-session` 请求头同时注入 chat 与 embeddings 客户端（`.env.example` 示例 `ses_memory_agent_local`；其他兼容端点可留空） |
 | `LLM_TEMPERATURE` | `0.3` | 采样温度 |
-| `LLM_TIMEOUT_SECONDS` | `60` | 模型 / 向量化请求超时（秒） |
+| `LLM_TIMEOUT_SECONDS` | `60` | 模型 / 向量化请求超时（秒；opencode 配置示例 120） |
 | `EMBEDDING_API_KEY` / `EMBEDDING_BASE_URL` | 空（复用 LLM 配置） | 独立向量化服务凭据 |
-| `EMBEDDING_MODEL` | `text-embedding-3-small` | 向量化模型 |
-| `EMBEDDING_DIM` | `1536` | 向量维度（必须与 Milvus collection 一致） |
-| `EMBEDDING_SEND_DIMENSIONS` | `true` | 请求是否携带 `dimensions` 参数 |
+| `EMBEDDING_MODEL` | `text-embedding-3-small` | 向量化模型（opencode 示例 `qwen3-embedding-8b`） |
+| `EMBEDDING_DIM` | `1536` | 向量维度（必须与 Milvus collection 一致；opencode `qwen3-embedding-8b` 示例 `1024`） |
+| `EMBEDDING_SEND_DIMENSIONS` | `true` | 请求是否携带 `dimensions` 参数（opencode 网关传 1024 可直接返回 1024 维） |
 | `PG_DSN` | `postgresql://memory:memory@localhost:15432/memory_agent` | 核心记忆 PG |
 | `REDIS_URL` | `redis://localhost:16379/0` | 工作区 Redis |
 | `CORE_TTL_SECONDS` | `86400` | 人物画像工作副本 TTL |
@@ -304,6 +317,8 @@ sequenceDiagram
 | `AGENT_MAX_TOOL_ROUNDS` | `6` | 单轮最大工具调用轮数 |
 | `AGENT_HISTORY_MAX_TURNS` | `50` | 会话内保留的最近历史轮数 |
 | `LOG_LEVEL` | `INFO` | 日志级别 |
+| `WEB_HOST` | `127.0.0.1` | Web 服务监听地址（`--host` 可覆盖） |
+| `WEB_PORT` | `8000` | Web 服务监听端口（`--port` 可覆盖） |
 
 ## 9. 失败与边界清单
 
@@ -324,6 +339,11 @@ sequenceDiagram
 | 超长摘要 / 消息 | 截断并加 `…`；归档截断记 warning |
 | Milvus 已有 collection 维度与配置不符 | `init_schema` 抛 `ValueError` 并给出维度提示 |
 | Milvus 不可用 | `start_session` / `record_turn` 等抛存储异常；CLI 打印失败信息并尽量收尾 |
+| 同会话并发对话 | `POST .../chat` 或 `.../chat/stream` 返回 `409`；进行中不能 `end` |
+| 同一用户新建 Web 会话 | 先自动结束该用户已有活跃会话（等待其锁，回写画像/收尾总结），再创建新会话 |
+| Web 对话流内异常（LLM/存储/工具轮数超限） | SSE 发送 `error` 事件；本轮不归档、不推进轮次，会话仍可继续下一条消息 |
+| 对已结束/不存在的会话发请求 | `GET /chat /end /search` 返回 `404`（校验错误如空消息为 `400`、非法 layer 为 `422`） |
+| opencode 网关缺少 session 头 | 网关返回 400；配置 `LLM_SESSION` 后由 SDK 默认请求头携带 `x-opencode-session` |
 
 ## 10. 扩展点
 
@@ -331,3 +351,61 @@ sequenceDiagram
 - **替换存储实现**：实现 `stores/base.py` 的三个 Protocol 即可替换 PG / Redis / Milvus（单测 `tests/fakes.py` 即示例）。
 - **调整窗口/收尾策略**：修改 `RECOLLECTION_WINDOW`、`SUMMARY_ON_END`；核心逻辑在 `MemoryManager._summarize_and_save`。
 - **扩展到多进程/多会话**：需将人物画像工作副本从 `memory:core:{user_id}` 拆为会话级 key 或引入分布式锁/乐观锁（PG `version` 已预留）。
+- **替换 Web 会话存储**：`server.py` 的 `SessionRegistry` 目前为进程内字典；如需多实例部署，可将 `session_id → AgentSession` 外置到 Redis 并将流式事件发布到 pub/sub 或 SSE 网关。
+
+## 11. Web 服务与前端（FastAPI + 原生 JS）
+
+### 11.1 模块与静态资源
+
+- `server.py`：`create_app(agent=..., settings=..., close_agent_on_shutdown=...)` 工厂（测试可注入使用假存储/脚本化 LLM 构造的 `MemoryAgent`）；`main()` 是 `memory-agent-web` 命令入口，负责 `build_agent` → `create_app` → `uvicorn.run`，关闭时释放存储连接。
+- 静态资源 `src/memory_agent/web/` 通过 `/static` 挂载，`/` 返回 `index.html`（`Cache-Control: no-cache`）；由 `pyproject.toml` 的 `package-data` 随包分发，无构建步骤、无外部 CDN，离线可用。
+- 请求模型：`CreateSessionRequest(user_id)`、`ChatRequest(message)`、`SearchRequest(layer ∈ {recollection, archive}, query, top_k 1..20)`。
+- `GET /api/health` 返回 `status/provider/llm_model/embedding_model/embedding_dim/recollection_window`，用于欢迎页和顶栏展示。
+
+### 11.2 会话注册表与并发
+
+- `SessionRegistry`：进程内 `session_id -> ActiveSession{agent_session, asyncio.Lock}`，`create_lock` 串行化会话创建。
+- `POST /api/sessions`：若同一 `user_id` 已有活跃会话，先逐个等待其 `lock` 并调用 `agent.end_session`（回写画像、收尾总结、清理 Redis），再 `start_session` 并登记新会话；旧会话结束失败只记 warning 不阻塞新会话。
+- 对话（流式与非流式）及结束接口都会检查并持有 `ActiveSession.lock`：进行中再次请求对话或结束返回 `409`；`GET /api/sessions/{id}` 只读快照不加锁；会话结束成功后从注册表移除，后续访问返回 `404`。
+- 进程重启后内存会话表丢失：未结束会话无法通过 `GET` 恢复（历史消息仅存在进程内 `AgentSession.history`），但 PG / Redis / Milvus 中的持久记忆不受影响。
+
+### 11.3 SSE 事件协议
+
+- 端点 `POST /api/sessions/{id}/chat/stream` 返回 `text/event-stream`，带 `Cache-Control: no-cache`、`Connection: keep-alive`、`X-Accel-Buffering: no`。
+- 事件格式：`event: <name>\ndata: <JSON>\n\n`。
+
+| 事件 | 触发 | data 关键字段 |
+|------|------|----------------|
+| `status` | 开始及每次模型思考 | `message` |
+| `tool_start` | 执行记忆工具前 | `name`、`label`、`layer`（`core`/`recollection`/`archive`）、`detail`（查询词 / 摘要等） |
+| `tool_end` | 工具返回后 | `name`、`label`、`layer`、`ok`、`summary`（如「命中 N 条」「已写入 Redis 工作副本」或失败原因）、`detail` |
+| `final` | 得到最终回答 | `content` |
+| `done` | 本轮归档与窗口推进完成 | 会话快照字段（`persona`/`persona_markdown`/`turn_count`/`window_progress`/`window_size`/`core_version`）+ `turn_index` + `recollection_created` |
+| `error` | 本轮异常（LLM / 存储 / 工具轮数超限） | `message` |
+
+- 实现：`chat_stream` 在持有会话锁的异步生成器中启动 `asyncio.create_task(asyncio.to_thread(worker))`；worker 执行 `agent.chat(..., observer)`，observer 通过 `loop.call_soon_threadsafe(queue.put_nowait, event)` 投递事件；生成器消费队列并用 `_translate_agent_event` 翻译为 SSE；结束后 worker 投递 `__final__`（含最终回答与会话快照）及 `None` 哨兵。异常被 worker 捕获并投递 `__error__` → SSE `error`，会话保持可继续使用（本轮未归档、轮次未增加）。
+- `chat_once`（非流式）使用同一 observer 收集事件，返回 `reply/session/turn_index/recollection_created/tools`；`tools` 仅保留 `tool_start` / `tool_end` 两类翻译事件。
+- 工具标签映射 `TOOL_META` 与结果摘要 `_tool_result_summary` 位于 `server.py`；SSE 层不直接暴露记忆内部 ID 以外的敏感信息。
+
+### 11.4 记忆检索接口
+
+`POST /api/sessions/{id}/search` 强制绑定当前会话的 `user_id`（跨用户不可见），调用与工具相同的 `MemoryManager.search_recollection` / `search_archive`：
+
+- `layer=recollection`：`results[]` 字段 `memory_id/summary/turn_start/turn_end/session_id/created_at/score`。
+- `layer=archive`：`results[]` 字段 `memory_id/role/content/turn_index/session_id/created_at/score`。
+- 空白 query → `400`；未知会话 → `404`；非法 layer / top_k 越界 → `422`；Milvus/Embedding 异常 → `500`。
+
+### 11.5 前端（`web/`）
+
+- 原生 JS 状态：`session`（服务端快照）、`messages`、`sending`、`searchLayer`；`localStorage` 保存 `user_id` 与 `session_id`，刷新页面时用 `GET /api/sessions/{id}` 恢复历史消息、人物画像和窗口进度。
+- 欢迎页：加载 `/api/health` 展示 `provider · LLM_MODEL · EMBEDDING_MODEL`；输入 `user_id` 调用 `POST /api/sessions` 进入工作台。
+- 流式消费：`fetch(..., {method:"POST"}).body.getReader()` + `TextDecoder`，按 `\n\n` 切分 SSE 块；`status/tool_start/tool_end/final/done/error` 分别更新思考状态、记忆 trace chip（分层配色 + spinner）、最终回答、侧栏画像/窗口进度/消息 meta、错误气泡。
+- Markdown 渲染：`renderMarkdown` 先 `escapeHtml`，再解析 fenced code / inline code / bold / headings / 列表 / 表格（生成 DOM 时使用 `textContent` 写入动态文本），不执行模型输出中的原始 HTML，防 XSS。
+- 侧栏：人物画像按 summary + preferences/background/goals/traits/facts/notes 结构化展示；回溯窗口进度条（进度来自 `window_progress/window_size`）；检索面板调用 `/search` 并在返回后平滑滚动到结果；`结束会话并回写 PG` 经 `confirm` 确认后调用 `/end`，展示回写结果并把输入区切换为「已结束」提示；`新建会话` 调用 `POST /api/sessions`（后端自动收尾旧会话）。
+- 响应式：`> 960px` 双栏工作台；`<= 960px` 侧栏变为固定抽屉（`#menu-btn` 打开，遮罩 / Esc 关闭）；欢迎页 `<= 720px` 单列布局。
+
+### 11.6 opencode 网关接入要点
+
+- `llm.py` 与 `embeddings.py` 通过 `OpenAI(..., default_headers=...)` 注入 `x-opencode-session`（值来自 `LLM_SESSION`）；opencode 网关缺少该请求头会返回 `400 Request is missing x-opencode-session and cannot be routed efficiently`。
+- 实测 opencode 网关：`LLM_BASE_URL=https://opencode.ai/inference/go/openai/v1`；`deepseek-v4.1-flash` 支持 OpenAI 风格 function calling；`qwen3-embedding-8b` 不传 `dimensions` 时返回 4096 维，传 `dimensions=1024` 直接返回 1024 维（对应 `EMBEDDING_SEND_DIMENSIONS=true` + `EMBEDDING_DIM=1024`）。
+- `.env.example` 与统一机密仓库 `liaorunnan/medical-secrets/memory-agent/app.env` 已按 opencode 配置；业务仓库不保存真实密钥。
