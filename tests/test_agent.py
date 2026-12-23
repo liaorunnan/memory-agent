@@ -1,0 +1,181 @@
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import pytest
+from fakes import FakeLLM, tool_call_response
+
+from memory_agent.agent import MemoryAgent
+from memory_agent.exceptions import AgentLoopError
+from memory_agent.llm import LLMResponse, ToolCall
+from memory_agent.models import PERSONA_FIELD_LABELS, Persona
+
+
+def test_agent_injects_persona_updates_redis_and_flushes_to_pg_on_end(stack: SimpleNamespace) -> None:
+    stack.manager.create_core_memory("u1", Persona(summary="老用户", preferences=["喜欢简洁中文回答"]))
+    llm = FakeLLM(
+        [
+            tool_call_response(
+                "call_1",
+                "core_memory_update",
+                {
+                    "summary": "资深后端工程师",
+                    "append": {
+                        "background": ["在深圳从事后端开发"],
+                        "preferences": ["喜欢表格对比"],
+                    },
+                },
+            ),
+            LLMResponse(content="好的，已记住。"),
+        ]
+    )
+    agent = MemoryAgent(stack.manager, llm, max_tool_rounds=3)
+    session = agent.start_session("u1")
+
+    answer = agent.chat(session, "我是在深圳做后端的，以后回答尽量用表格对比。")
+
+    assert answer == "好的，已记住。"
+    assert len(llm.calls) == 2
+
+    # 第 1 次 LLM 调用：system prompt 必须包含完整人物画像分区（核心记忆每轮必注入）
+    first_call = llm.calls[0]
+    first_system = first_call["messages"][0]["content"]
+    assert first_call["messages"][0]["role"] == "system"
+    assert "### 画像摘要\n老用户" in first_system
+    for label in PERSONA_FIELD_LABELS.values():
+        assert f"### {label}" in first_system
+    assert "- 喜欢简洁中文回答" in first_system
+    assert "用户最新发言" in first_system
+    # 工具集随请求一起提供给模型
+    tool_names = {tool["function"]["name"] for tool in first_call["tools"]}
+    assert {"core_memory_get", "core_memory_update", "recollection_search", "archive_search"} <= tool_names
+
+    # 第 2 次 LLM 调用：工具结果回填，且 system prompt 已刷新为更新后的画像
+    second_call = llm.calls[1]
+    second_system = second_call["messages"][0]["content"]
+    assert "资深后端工程师" in second_system
+    assert "- 在深圳从事后端开发" in second_system
+    assert "- 喜欢表格对比" in second_system
+    tool_messages = [message for message in second_call["messages"] if message["role"] == "tool"]
+    assert len(tool_messages) == 1
+    assert tool_messages[0]["tool_call_id"] == "call_1"
+    tool_payload = json.loads(tool_messages[0]["content"])
+    assert tool_payload["ok"] is True
+    assert tool_payload["persona"]["summary"] == "资深后端工程师"
+    assistant_tool_call = [
+        message for message in second_call["messages"] if message["role"] == "assistant"
+    ][-1]
+    assert assistant_tool_call["tool_calls"][0]["function"]["name"] == "core_memory_update"
+
+    # 会话未结束：Redis 工作副本已更新，PG 仍是旧版本
+    assert stack.manager.get_session_persona(session.session_id).summary == "资深后端工程师"
+    pg_inside = stack.manager.get_core_memory("u1")
+    assert pg_inside.version == 1 and pg_inside.persona.summary == "老用户"
+
+    # 本轮已自动归档完整对话（user + assistant）
+    archived = {memory.role: memory.content for memory in stack.vector.archives.values()}
+    assert archived == {
+        "user": "我是在深圳做后端的，以后回答尽量用表格对比。",
+        "assistant": "好的，已记住。",
+    }
+
+    # 会话结束：Redis 人物画像回写 PG
+    ended = agent.end_session(session)
+    assert ended.persona_flushed is True
+    assert ended.core_version == 2
+    assert ended.turns == 1
+    pg_after = stack.manager.get_core_memory("u1")
+    assert pg_after.version == 2
+    assert pg_after.persona.summary == "资深后端工程师"
+    assert pg_after.persona.background == ["在深圳从事后端开发"]
+    assert pg_after.persona.preferences == ["喜欢简洁中文回答", "喜欢表格对比"]
+    assert stack.working.get_working_persona("u1") is None
+
+
+def test_agent_keeps_history_and_recalls_archived_conversation(stack: SimpleNamespace) -> None:
+    llm = FakeLLM(
+        [
+            LLMResponse(content="收到，你在杭州做数据分析。"),
+            tool_call_response("call_search", "archive_search", {"query": "杭州 数据分析", "top_k": 3}),
+            LLMResponse(content="你之前说你在杭州做数据分析。"),
+        ]
+    )
+    agent = MemoryAgent(stack.manager, llm, max_tool_rounds=3)
+    session = agent.start_session("u2")
+
+    assert agent.chat(session, "我在杭州做数据分析。") == "收到，你在杭州做数据分析。"
+    assert agent.chat(session, "你还记得我做什么工作吗？") == "你之前说你在杭州做数据分析。"
+    assert len(llm.calls) == 3
+
+    # 第二轮：人物画像仍然每轮注入 system prompt；历史对话保留在上下文中
+    messages = llm.calls[1]["messages"]
+    assert messages[0]["role"] == "system"
+    assert "### 画像摘要" in messages[0]["content"]
+    assert messages[1:3] == [
+        {"role": "user", "content": "我在杭州做数据分析。"},
+        {"role": "assistant", "content": "收到，你在杭州做数据分析。"},
+    ]
+    assert messages[3] == {"role": "user", "content": "你还记得我做什么工作吗？"}
+
+    # archive_search 工具结果回填到 LLM，包含第一轮原话
+    tool_messages = [message for message in llm.calls[2]["messages"] if message["role"] == "tool"]
+    assert len(tool_messages) == 1
+    payload = json.loads(tool_messages[0]["content"])
+    assert payload["count"] >= 1
+    assert any("我在杭州做数据分析" in result["content"] for result in payload["results"])
+
+    # 两轮对话共归档 4 条消息
+    assert len(stack.vector.archives) == 4
+
+
+def test_agent_five_turns_trigger_recollection_summary(stack: SimpleNamespace) -> None:
+    llm = FakeLLM([LLMResponse(content=f"回复{i}") for i in range(1, 7)])
+    agent = MemoryAgent(stack.manager, llm)
+    session = agent.start_session("u3")
+
+    for index in range(1, 6):
+        assert agent.chat(session, f"第{index}个话题") == f"回复{index}"
+    assert len(stack.summarizer.calls) == 1
+    assert len(stack.vector.recollections) == 1
+    assert len(stack.vector.archives) == 10
+    assert stack.working.get_latest_summary("u3") is not None
+
+    # 第 6 轮进入新窗口，不触发新总结
+    agent.chat(session, "第6个话题")
+    assert len(stack.summarizer.calls) == 1
+    buffer = stack.working.get_buffer(session.session_id)
+    assert [turn.turn_index for turn in buffer] == [6]
+
+    # 会话结束：对剩余的第 6 轮做收尾总结
+    ended = agent.end_session(session)
+    assert ended.turns == 6
+    assert ended.final_recollection_id is not None
+    assert len(stack.summarizer.calls) == 2
+    assert [turn.turn_index for turn in stack.summarizer.calls[1][1]] == [6]
+
+
+def test_agent_raises_when_tool_rounds_exhausted_and_does_not_archive(stack: SimpleNamespace) -> None:
+    llm = FakeLLM(
+        [
+            LLMResponse(tool_calls=[ToolCall(id="c1", name="core_memory_get", arguments="{}")]),
+            LLMResponse(tool_calls=[ToolCall(id="c2", name="core_memory_get", arguments="{}")]),
+        ]
+    )
+    agent = MemoryAgent(stack.manager, llm, max_tool_rounds=1)
+    session = agent.start_session("u4")
+
+    with pytest.raises(AgentLoopError):
+        agent.chat(session, "你好")
+
+    assert len(stack.vector.archives) == 0
+    assert stack.working.get_session(session.session_id).turn_count == 0
+
+
+def test_agent_rejects_empty_message(stack: SimpleNamespace) -> None:
+    agent = MemoryAgent(stack.manager, FakeLLM([]))
+    session = agent.start_session("u5")
+    with pytest.raises(ValueError):
+        agent.chat(session, "   ")
+    # 未产生任何 LLM 调用与归档
+    assert len(stack.vector.archives) == 0

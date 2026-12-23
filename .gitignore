@@ -1,0 +1,36 @@
+# 系统文件
+Thumbs.db
+.DS_Store
+desktop.ini
+
+# 编辑器
+.vscode/
+.idea/
+
+# 临时文件
+*.tmp
+*.bak
+~$*
+
+# 凭据与本地环境（真实 .env 不入库，统一放机密仓库 liaorunnan/medical-secrets/memory-agent/）
+.secrets/
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# 本地数据卷
+volumes/
