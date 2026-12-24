@@ -66,7 +66,10 @@ def test_web_serves_ui_assets_and_health(web: SimpleNamespace) -> None:
     assert "text/html" in resp.headers["content-type"]
     assert "MemoryAgent" in resp.text
     assert "/static/app.js" in resp.text
-    assert client.get("/static/app.js").status_code == 200
+    assert "/static/app.js?v=2" in resp.text
+    app_resp = client.get("/static/app.js")
+    assert app_resp.status_code == 200
+    assert "no-cache" in app_resp.headers.get("cache-control", "")
     assert client.get("/static/styles.css").status_code == 200
     assert client.get("/static/favicon.svg").status_code == 200
 

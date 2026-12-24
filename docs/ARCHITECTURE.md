@@ -421,6 +421,7 @@ sequenceDiagram
 - 侧栏：人物画像按 summary + preferences/background/goals/traits/facts/notes 结构化展示；回溯窗口进度条（进度来自 `window_progress/window_size`）；检索面板调用 `/search` 并在返回后平滑滚动到结果（每条结果展示 `记录时间：created_at_text`）；`结束会话并回写 PG` 经 `confirm` 确认后调用 `/end`，展示回写结果并把输入区切换为「已结束」提示；`新建会话` 调用 `POST /api/sessions`（后端自动收尾旧会话）。
 - 后台记忆状态：回复的 `done` 携带 `memory_pending` 与 `memory_async`；若后台仍有任务，输入框立即解锁（`state.sending=false`），消息 meta 显示「记忆归档中…」，前端调用 `waitForMemoryIngestion` 轮询快照直到 `memory_pending=0`，再更新 meta 为「已归档」/「回溯窗口 X/Y」并刷新侧栏；若 `memory_error` 非空则显示「记忆归档失败」与错误 pill。
 - 流式渲染：`delta` 事件调用 `updateStreamingMessage` 原地更新 `.markdown` 与 `.stream-cursor`（不重建整条消息，避免 `.msg-row` 入场动画重播与闪烁）；`final` 用权威全文替换并移除光标；`updateMessageEl` 更新已存在消息时设置 `style.animation="none"`。若流在 `final` 前断开且已有部分内容，前端标记为不完整错误。
+- 资源缓存：`index.html` 引用 `/static/styles.css?v=2`、`/static/app.js?v=2`；`create_app` 的 HTTP 中间件为 `/static/*` 注入 `Cache-Control: no-cache, must-revalidate`，配合 ETag/Last-Modified 保证前端资源更新后浏览器会重新校验并加载新版本。
 - 响应式：`> 960px` 双栏工作台；`<= 960px` 侧栏变为固定抽屉（`#menu-btn` 打开，遮罩 / Esc 关闭）；欢迎页 `<= 720px` 单列布局。
 
 ### 11.6 opencode 网关接入要点

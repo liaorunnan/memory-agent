@@ -267,6 +267,14 @@ def create_app(
     app.state.registry = registry
     app.state.settings = settings
 
+    @app.middleware("http")
+    async def _static_revalidate(request: Any, call_next: Any) -> Any:
+        response = await call_next(request)
+        if request.url.path.startswith("/static/"):
+            # 静态资源每次重新校验（ETag/Last-Modified），避免前端更新后浏览器继续用旧 app.js
+            response.headers["Cache-Control"] = "no-cache, must-revalidate"
+        return response
+
     # ------------------------------------------------------------- health
     @app.get("/api/health")
     async def health() -> dict[str, Any]:
