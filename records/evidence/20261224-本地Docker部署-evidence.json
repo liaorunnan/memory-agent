@@ -1,0 +1,153 @@
+{
+  "date": "2026-12-24",
+  "started_at": "2026-12-24T09:04:17",
+  "base_url": "http://127.0.0.1:8000",
+  "user_id": "docker_try_090417",
+  "steps": [
+    {
+      "name": "D1 Docker 应用健康检查（opencode + 1024 维）",
+      "ok": true,
+      "detail": "{\"status\": \"ok\", \"provider\": \"opencode\", \"llm_model\": \"deepseek-v4.1-flash\", \"embedding_model\": \"qwen3-embedding-8b\", \"embedding_dim\": 1024, \"recollection_window\": 5}"
+    },
+    {
+      "name": "D2 通过 Docker 应用创建会话（空画像，PG 建行 version=1）",
+      "ok": true,
+      "detail": "{\"sid\": \"ee0342de80394d45a4c411c94fdabf9d\", \"core_version\": 1}"
+    },
+    {
+      "name": "D3 第1轮触发 core_memory_update（容器内调用 opencode 成功）",
+      "ok": true,
+      "detail": "{\"summary\": \"陈一，武汉的测试工程师，沟通偏好简洁直接、对比用表格。\", \"tools\": [{\"event\": \"tool_start\", \"label\": \"更新人物画像\", \"ok\": null, \"summary\": \"\"}, {\"event\": \"tool_end\", \"label\": \"更新人物画像\", \"ok\": true, \"summary\": \"已写入 Redis 工作副本\"}]}"
+    },
+    {
+      "name": "D4 会话中画像只写 Redis，PG 仍 version=1 空画像",
+      "ok": true,
+      "detail": "{\"pg_version\": 1}"
+    },
+    {
+      "name": "D5 第2轮凭每轮注入画像正确回忆（陈一/武汉/测试工程师）",
+      "ok": true,
+      "detail": "{\"reply\": \"记得。你叫陈一，在武汉做测试工程师。\\n\\n另外，你偏好我在需要对比时用表格来回答，这点我也记着。\", \"progress\": 2}"
+    },
+    {
+      "name": "D6 容器内归档记忆检索命中",
+      "ok": true,
+      "detail": "{\"count\": 3, \"top\": [[\"user\", 1, 0.7313], [\"assistant\", 2, 0.6892]]}"
+    },
+    {
+      "name": "D7 结束会话回写 PG（version=2）+ 清理 Redis + 收尾回溯总结",
+      "ok": true,
+      "detail": "{\"end\": {\"session_id\": \"ee0342de80394d45a4c411c94fdabf9d\", \"user_id\": \"docker_try_090417\", \"turns\": 2, \"persona_flushed\": true, \"core_version\": 2, \"final_recollection_id\": \"179807427188300000f1ae1d61a86f4e9d\"}, \"pg_version\": 2, \"redis_core_ttl\": -2}"
+    },
+    {
+      "name": "D8 测试用户清理校验为 0",
+      "ok": true,
+      "detail": "{\"pg_deleted\": 1, \"pg_left\": 0, \"redis_keys_deleted\": [\"memory:summary:latest:docker_try_090417\"], \"redis_left\": 0, \"milvus\": {\"recollection_memory\": {\"before\": 1, \"after\": 0}, \"archive_memory\": {\"before\": 4, \"after\": 0}}, \"verified\": true}"
+    }
+  ],
+  "turns": [
+    {
+      "turn": 1,
+      "message": "你好，我叫陈一，是武汉的测试工程师，回答请简洁直接，需要对比时请用表格。",
+      "reply": "好的，陈一，已记下。后续有需要对比的内容，我会用表格呈现。你想聊什么？",
+      "tools": [
+        {
+          "event": "tool_start",
+          "label": "更新人物画像",
+          "ok": null,
+          "summary": ""
+        },
+        {
+          "event": "tool_end",
+          "label": "更新人物画像",
+          "ok": true,
+          "summary": "已写入 Redis 工作副本"
+        }
+      ],
+      "seconds": 7.5,
+      "window_progress": 1,
+      "recollection_created": false
+    },
+    {
+      "turn": 2,
+      "message": "你还记得我叫什么、在哪座城市做什么工作吗？",
+      "reply": "记得。你叫陈一，在武汉做测试工程师。\n\n另外，你偏好我在需要对比时用表格来回答，这点我也记着。",
+      "tools": [],
+      "seconds": 4.01,
+      "window_progress": 2,
+      "recollection_created": false
+    }
+  ],
+  "health": {
+    "status": "ok",
+    "provider": "opencode",
+    "llm_model": "deepseek-v4.1-flash",
+    "embedding_model": "qwen3-embedding-8b",
+    "embedding_dim": 1024,
+    "recollection_window": 5
+  },
+  "session_id": "ee0342de80394d45a4c411c94fdabf9d",
+  "archive_search": {
+    "layer": "archive",
+    "query": "陈一 武汉 测试工程师",
+    "count": 3,
+    "results": [
+      {
+        "memory_id": "ee0342de80394d45a4c411c94fdabf9d:0001:user",
+        "role": "user",
+        "content": "你好，我叫陈一，是武汉的测试工程师，回答请简洁直接，需要对比时请用表格。",
+        "turn_index": 1,
+        "session_id": "ee0342de80394d45a4c411c94fdabf9d",
+        "created_at": 1798074263,
+        "score": 0.7313
+      },
+      {
+        "memory_id": "ee0342de80394d45a4c411c94fdabf9d:0002:assistant",
+        "role": "assistant",
+        "content": "记得。你叫陈一，在武汉做测试工程师。\n\n另外，你偏好我在需要对比时用表格来回答，这点我也记着。",
+        "turn_index": 2,
+        "session_id": "ee0342de80394d45a4c411c94fdabf9d",
+        "created_at": 1798074267,
+        "score": 0.6892
+      },
+      {
+        "memory_id": "ee0342de80394d45a4c411c94fdabf9d:0001:assistant",
+        "role": "assistant",
+        "content": "好的，陈一，已记下。后续有需要对比的内容，我会用表格呈现。你想聊什么？",
+        "turn_index": 1,
+        "session_id": "ee0342de80394d45a4c411c94fdabf9d",
+        "created_at": 1798074263,
+        "score": 0.511
+      }
+    ]
+  },
+  "end_session": {
+    "session_id": "ee0342de80394d45a4c411c94fdabf9d",
+    "user_id": "docker_try_090417",
+    "turns": 2,
+    "persona_flushed": true,
+    "core_version": 2,
+    "final_recollection_id": "179807427188300000f1ae1d61a86f4e9d"
+  },
+  "cleanup": {
+    "pg_deleted": 1,
+    "pg_left": 0,
+    "redis_keys_deleted": [
+      "memory:summary:latest:docker_try_090417"
+    ],
+    "redis_left": 0,
+    "milvus": {
+      "recollection_memory": {
+        "before": 1,
+        "after": 0
+      },
+      "archive_memory": {
+        "before": 4,
+        "after": 0
+      }
+    },
+    "verified": true
+  },
+  "passed": true,
+  "finished_at": "2026-12-24T09:04:33"
+}

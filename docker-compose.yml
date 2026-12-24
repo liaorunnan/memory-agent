@@ -1,7 +1,8 @@
 name: memory-agent
 
-# 本地开发依赖：PostgreSQL（核心记忆）+ Redis（工作副本）+ Milvus（回溯/归档记忆）
-# 端口故意避开常用 5432 / 6379，避免和本机已有服务冲突。
+# 本地一键启动：PostgreSQL（核心记忆）+ Redis（工作副本）+ Milvus（回溯/归档记忆）+ memory-agent Web 应用
+# 宿主端口故意避开常用 5432 / 6379，避免和本机已有服务冲突。
+# 启动前准备 .env（cp .env.example .env 并填 LLM_API_KEY，或从 medical-secrets/memory-agent/app.env 复制）。
 services:
   postgres:
     image: postgres:16-alpine
@@ -102,6 +103,41 @@ services:
         condition: service_healthy
       minio:
         condition: service_healthy
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: memory-agent-web:local
+    container_name: memory-agent-app
+    env_file:
+      - .env
+    environment:
+      # 容器内通过 compose 服务名访问依赖；覆盖 .env 里的宿主机 localhost 端口配置
+      PG_DSN: postgresql://memory:memory@postgres:5432/memory_agent
+      REDIS_URL: redis://redis:6379/0
+      MILVUS_URI: http://milvus:19530
+      MILVUS_TOKEN: ""
+      MILVUS_DB: default
+      WEB_HOST: 0.0.0.0
+      WEB_PORT: "8000"
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      milvus:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
+    stop_grace_period: 10s
 
 volumes:
   pg_data:

@@ -29,3 +29,10 @@
 - **原因**：模型原生输出 4096 维；opencode 网关支持 OpenAI 兼容的 `dimensions` 参数（实测 `dimensions=1024` 直接返回 1024 维，属于 MRL 截断维度）。
 - **解决**：`.env` 与 `.env.example` 配 `EMBEDDING_MODEL=qwen3-embedding-8b`、`EMBEDDING_DIM=1024`、`EMBEDDING_SEND_DIMENSIONS=true`，`init_schema` 按 1024 维创建 collection；若改维度需重建 collection（或修改 collection 名称）。
 - **预防**：切换 embedding 模型前先用最小请求探测返回维度、是否支持 `dimensions`；Milvus collection 维度必须与 `EMBEDDING_DIM` 保持一致，改配置时同步重建/迁移。
+
+## P-005 Docker BuildKit 拉取 Dockerfile 外部 frontend 失败（2026-12-24）
+
+- **现象**：`docker compose up -d --build --wait` 构建 `app` 镜像时在第一步失败：`failed to solve: failed to resolve source metadata for docker.io/docker/dockerfile:1: unexpected status from HEAD request to https://mf0x7ofl4m9o6i.xuanyuan.run/v2/docker/dockerfile/manifests/1?ns=docker.io: 401 Unauthorized`，日志指向 `Dockerfile:1` 的 `# syntax=docker/dockerfile:1`。
+- **原因**：本机 Docker Desktop 配置了 Registry Mirror（`xuanyuan.run`），BuildKit 解析外部 Dockerfile 前端镜像 `docker/dockerfile:1` 时走镜像站返回 401；而基础镜像 `python:3.12-slim` 在同一镜像站可正常 pull（单独 `docker pull python:3.12-slim` 成功），并非基础镜像问题。
+- **解决**：删除 Dockerfile 第一行 `# syntax=docker/dockerfile:1`（本 Dockerfile 未使用依赖新 frontend 的语法），由内置 BuildKit 直接解析；重新 `docker compose up -d --build --wait` 构建通过。
+- **预防**：在带镜像站/内网代理的 Docker 环境里不要无必要声明 `# syntax=docker/dockerfile:...` 外部前端；遇到构建首步 `resolve image config for docker-image://docker/dockerfile` 失败先查镜像站对 frontend 的拉取能力，不要误判为基础镜像或网络整体不可用。

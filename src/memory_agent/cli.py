@@ -35,7 +35,8 @@ def main(argv: list[str] | None = None) -> int:
         level=getattr(logging, settings.log_level.upper(), logging.INFO),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-    logging.getLogger("httpx").setLevel(logging.WARNING)
+    for noisy_logger in ("httpx", "httpx2", "httpcore", "httpcore2"):
+        logging.getLogger(noisy_logger).setLevel(logging.WARNING)
 
     try:
         agent: MemoryAgent = build_agent(settings)

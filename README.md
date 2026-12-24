@@ -121,33 +121,45 @@ SSE 事件顺序：`status`（思考中）→ 若干 `tool_start` / `tool_end`�
 
 ## 快速开始
 
-### 1. 启动依赖服务
+### 方式 A：Docker 一键启动（推荐，直接试用 Web 对话框）
 
-需要 Docker；`docker-compose.yml` 自带 PostgreSQL 16、Redis 7、Milvus v2.6.10（含 etcd、MinIO）：
-
-```bash
-docker compose up -d --wait
-```
-
-| 服务 | 宿主机地址 | 说明 |
-|------|------------|------|
-| PostgreSQL | `localhost:15432` | 用户 `memory` / 密码 `memory` / 库 `memory_agent` |
-| Redis | `localhost:16379` | DB 0 |
-| Milvus | `http://localhost:19530` | 健康检查 `http://localhost:9091/healthz` |
-| MinIO 控制台 | `http://localhost:19001` | `minioadmin` / `minioadmin` |
-
-> 端口避开 5432 / 6379 是为了不和本机已有 PG / Redis 冲突；如需修改请同时更新 `.env`。
-
-### 2. 安装
+需要 Docker（含 Compose 插件）。应用镜像已包含 FastAPI 服务与前端静态资源，依赖与数据库全部容器化。
 
 ```bash
-python -m venv .venv
-# Windows Git Bash: source .venv/Scripts/activate ；PowerShell: .venv\Scripts\Activate.ps1
-source .venv/bin/activate
-pip install -e ".[dev]"
+cd D:/Code/项目/memory-agent
+# 1) 准备 .env：填 opencode 网关 LLM_API_KEY（或从统一机密仓库复制完整配置）
+cp .env.example .env
+# 或：cp ../medical-secrets/memory-agent/app.env .env
+# 2) 构建应用镜像并启动 6 个服务（PG / Redis / Milvus / etcd / MinIO / app）
+docker compose up -d --build --wait
+# 3) 浏览器打开 http://127.0.0.1:8000
 ```
 
-### 3. 配置 `.env`（默认按 opencode 网关）
+- `app` 容器由 `Dockerfile` 构建（`python:3.12-slim`、非 root 用户、仅装运行时依赖、入口 `memory-agent-web`、内置 HEALTHCHECK 调 `/api/health`）。
+- `.env` 只在运行时由 `docker compose` 的 `env_file` 注入，`.dockerignore` 已排除 `.env`，**不会进入镜像与仓库**。
+- 容器内通过 compose 服务名访问依赖（`postgres:5432`、`redis:6379`、`milvus:19530`），由 `docker-compose.yml` 的 `environment` 覆盖 `.env` 中的宿主机地址。
+- 常用运维命令：
+
+```bash
+docker compose ps                    # 查看 6 个服务健康状态
+docker compose logs -f app           # 查看应用日志
+docker compose restart app           # 只重启应用（修改 .env 后使用）
+docker compose up -d --build app     # 修改代码后重建应用镜像并启动
+docker compose down                  # 停止全部服务（保留数据卷）
+docker compose down -v               # 停止并清空 PG / Redis / Milvus 数据卷
+```
+
+| 服务 / 容器 | 宿主机地址 | 说明 |
+|-------------|------------|------|
+| `app` / `memory-agent-app` | `http://127.0.0.1:8000` | Web 前端对话框 + API + `/api/docs`（容器内 8000） |
+| PostgreSQL / `memory-agent-postgres` | `localhost:15432` | 用户 `memory` / 密码 `memory` / 库 `memory_agent` |
+| Redis / `memory-agent-redis` | `localhost:16379` | DB 0 |
+| Milvus / `memory-agent-milvus` | `http://localhost:19530` | 健康检查 `http://localhost:9091/healthz` |
+| MinIO 控制台 / `memory-agent-minio` | `http://localhost:19001` | `minioadmin` / `minioadmin` |
+
+> 宿主端口避开本机常用的 5432 / 6379；Web 默认映射 `8000:8000`。如需改 Web 端口，修改 `docker-compose.yml` 里 `app.ports` 的宿主机侧（如 `"8080:8000"`）；`WEB_HOST` / `WEB_PORT` 是容器内监听配置。
+
+### 配置 `.env`（两种方式通用，默认按 opencode 网关）
 
 ```bash
 cp .env.example .env
@@ -175,10 +187,19 @@ EMBEDDING_SEND_DIMENSIONS=true        # 网关支持 dimensions 参数，直接�
 - 也可换用其他 OpenAI 兼容供应商（如通义千问、OpenAI）：修改 `LLM_BASE_URL` / `LLM_MODEL`（其他端点可把 `LLM_SESSION` 留空），并单独配置 `EMBEDDING_API_KEY` / `EMBEDDING_BASE_URL` / `EMBEDDING_MODEL` / `EMBEDDING_DIM`。
 - 真实密钥只存本地 `.env` 或私有仓库 `liaorunnan/medical-secrets` 的 `memory-agent/` 子目录，禁止提交到本仓库。
 
-### 4. 开始对话
+### 方式 B：本地源码运行（开发 / 调试）
+
+先完成上面的 `.env` 配置，再只启动基础设施容器（不构建 app 镜像，依赖端口映射到宿主机）：
 
 ```bash
-# Web 前端对话框（推荐）
+docker compose up -d --wait postgres redis etcd minio milvus
+
+python -m venv .venv
+# Windows Git Bash: source .venv/Scripts/activate ；PowerShell: .venv\Scripts\Activate.ps1
+source .venv/bin/activate
+pip install -e ".[dev]"
+
+# Web 前端对话框
 memory-agent-web
 # 打开 http://127.0.0.1:8000
 
@@ -216,7 +237,9 @@ memory-agent/
 │   └── assets/                # 前端界面截图（README 用）
 ├── records/                   # 每次工作的记录（TEMPLATE.md 为模板）
 ├── deploy/init.sql            # PostgreSQL 初始化脚本
-├── docker-compose.yml         # PG + Redis + Milvus（etcd / MinIO）
+├── docker-compose.yml         # 一键启动：PG + Redis + Milvus（etcd / MinIO）+ app（Web 应用）
+├── Dockerfile                 # Web 应用镜像（python:3.12-slim、非 root、HEALTHCHECK）
+├── .dockerignore              # 构建上下文排除 .env / .venv / records / tests 等
 ├── pyproject.toml
 ├── .env.example
 ├── examples/quickstart.py

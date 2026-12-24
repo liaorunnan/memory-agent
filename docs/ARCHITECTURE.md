@@ -409,3 +409,12 @@ sequenceDiagram
 - `llm.py` 与 `embeddings.py` 通过 `OpenAI(..., default_headers=...)` 注入 `x-opencode-session`（值来自 `LLM_SESSION`）；opencode 网关缺少该请求头会返回 `400 Request is missing x-opencode-session and cannot be routed efficiently`。
 - 实测 opencode 网关：`LLM_BASE_URL=https://opencode.ai/inference/go/openai/v1`；`deepseek-v4.1-flash` 支持 OpenAI 风格 function calling；`qwen3-embedding-8b` 不传 `dimensions` 时返回 4096 维，传 `dimensions=1024` 直接返回 1024 维（对应 `EMBEDDING_SEND_DIMENSIONS=true` + `EMBEDDING_DIM=1024`）。
 - `.env.example` 与统一机密仓库 `liaorunnan/medical-secrets/memory-agent/app.env` 已按 opencode 配置；业务仓库不保存真实密钥。
+
+### 11.7 容器化部署（Dockerfile + Compose `app` 服务）
+
+- `Dockerfile`：基于 `python:3.12-slim`，**不声明外部 `# syntax=docker/dockerfile:1` 前端**（本机镜像站拉取 frontend 返回 401，见 `PITFALLS.md` P-005）；创建系统用户 `app` 并以非 root 运行；仅 `COPY pyproject.toml README.md` 与 `src/`；`pip install --no-cache-dir .` 后校验 `memory_agent/web/index.html` 随包安装；`EXPOSE 8000`；`HEALTHCHECK` 用标准库请求 `http://127.0.0.1:8000/api/health`；`CMD ["memory-agent-web", "--host", "0.0.0.0", "--port", "8000"]`。
+- `.dockerignore` 排除 `.git`、`.venv`、`.env` / `.env.*`、records/docs/tests/examples、deploy、volumes 与缓存目录，避免密钥和档案进入构建上下文或镜像。
+- `docker-compose.yml` 的 `app` 服务：`build: {context: ., dockerfile: Dockerfile}`、镜像 `memory-agent-web:local`、容器名 `memory-agent-app`、`env_file: [.env]`、`ports: ["8000:8000"]`、`depends_on` postgres/redis/milvus 均 `service_healthy`、`restart: unless-stopped`、healthcheck 与 `stop_grace_period: 10s`。
+- 容器内环境覆盖：`PG_DSN=postgresql://memory:memory@postgres:5432/memory_agent`、`REDIS_URL=redis://redis:6379/0`、`MILVUS_URI=http://milvus:19530`、`MILVUS_TOKEN=""`、`MILVUS_DB=default`、`WEB_HOST=0.0.0.0`、`WEB_PORT=8000`；其余 LLM / embedding 配置来自 `.env`。`.env` 中的宿主机 `PG_DSN` 等配置仅用于「本地源码运行」方式。
+- 启动：`docker compose up -d --build --wait`（6 个服务：postgres / redis / etcd / minio / milvus / app）；查看：`docker compose ps`、`docker compose logs -f app`；停止：`docker compose down`（保留数据卷）或 `docker compose down -v`（清空数据卷）。
+- 数据卷沿用 `pg_data`、`redis_data`、`milvus_data` 等；已有 Milvus collection 的向量维度必须与 `.env` 的 `EMBEDDING_DIM` 一致（当前 1024）。
