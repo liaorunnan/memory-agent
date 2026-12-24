@@ -46,6 +46,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                 "可只传需要变更的部分：summary 覆盖摘要；append/remove/replace 按键操作列表字段；"
                 "执行顺序为 replace -> remove -> append。只记录长期稳定的信息。"
                 "涉及时间安排时必须写成绝对日期或日期范围（YYYY-MM-DD），不要写「下周」「明天」等会失真的相对表达。"
+                "必须在同一条 assistant 响应中先输出完整的用户答复正文，再附上本工具调用；严禁在没有答复正文时单独调用本工具。"
             ),
             "parameters": {
                 "type": "object",

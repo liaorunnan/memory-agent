@@ -210,3 +210,142 @@ def test_agent_rejects_empty_message(stack: SimpleNamespace) -> None:
         agent.chat(session, "   ")
     # 未产生任何 LLM 调用与归档
     assert len(stack.vector.archives) == 0
+
+
+def test_agent_fast_path_answers_and_updates_persona_in_one_roundtrip(stack: SimpleNamespace) -> None:
+    llm = FakeLLM(
+        [
+            LLMResponse(
+                content="你好周岚，我记住了：在成都做数据分析，回答保持简洁。",
+                tool_calls=[
+                    ToolCall(
+                        id="c1",
+                        name="core_memory_update",
+                        arguments=json.dumps(
+                            {"summary": "周岚，在成都做数据分析；偏好简洁回答"},
+                            ensure_ascii=False,
+                        ),
+                    )
+                ],
+            )
+        ]
+    )
+    agent = MemoryAgent(stack.manager, llm, max_tool_rounds=3)
+    session = agent.start_session("u_fast")
+    events: list[dict] = []
+
+    reply = agent.chat(session, "你好，我叫周岚，在成都做数据分析，回答保持简洁。", events.append)
+
+    assert reply == "你好周岚，我记住了：在成都做数据分析，回答保持简洁。"
+    # 同一条响应里的写入工具执行完成后直接收尾，不再发起第二次 LLM 调用
+    assert len(llm.calls) == 1
+    assert stack.manager.get_session_persona(session.session_id).summary == "周岚，在成都做数据分析；偏好简洁回答"
+    assert [event["type"] for event in events] == ["thinking", "tool_call", "tool_result", "turn_queued"]
+    assert events[1]["name"] == "core_memory_update"
+    assert events[2]["name"] == "core_memory_update"
+    assert json.loads(events[2]["result"])["ok"] is True
+    assert events[-1]["turn_index"] == 1
+
+    agent.wait_for_memory(session.session_id, timeout=5)
+    archived = {memory.role: memory.content for memory in stack.vector.archives.values()}
+    assert archived["user"] == "你好，我叫周岚，在成都做数据分析，回答保持简洁。"
+    assert archived["assistant"] == "你好周岚，我记住了：在成都做数据分析，回答保持简洁。"
+
+
+def test_agent_keeps_loop_when_tool_result_is_needed(stack: SimpleNamespace) -> None:
+    llm = FakeLLM(
+        [
+            LLMResponse(
+                content="我来查一下。",
+                tool_calls=[ToolCall(id="c1", name="archive_search", arguments='{"query": "上海 后端"}')],
+            ),
+            LLMResponse(content="你之前说在上海做后端。"),
+        ]
+    )
+    agent = MemoryAgent(stack.manager, llm, max_tool_rounds=3)
+    session = agent.start_session("u_need_result")
+
+    reply = agent.chat(session, "我之前说我在哪里工作？")
+
+    # 检索类工具需要结果才能回答，必须继续第二轮 LLM
+    assert reply == "你之前说在上海做后端。"
+    assert len(llm.calls) == 2
+    tool_messages = [message for message in llm.calls[1]["messages"] if message["role"] == "tool"]
+    assert len(tool_messages) == 1 and tool_messages[0]["tool_call_id"] == "c1"
+
+
+def test_agent_keeps_loop_for_mixed_write_and_read_tools(stack: SimpleNamespace) -> None:
+    llm = FakeLLM(
+        [
+            LLMResponse(
+                content="好的，我先更新画像再检索。",
+                tool_calls=[
+                    ToolCall(
+                        id="c1",
+                        name="core_memory_update",
+                        arguments=json.dumps({"summary": "喜欢检索验证"}, ensure_ascii=False),
+                    ),
+                    ToolCall(id="c2", name="recollection_search", arguments='{"query": "目标"}'),
+                ],
+            ),
+            LLMResponse(content="你的目标是转岗大模型应用工程师。"),
+        ]
+    )
+    agent = MemoryAgent(stack.manager, llm, max_tool_rounds=3)
+    session = agent.start_session("u_mixed")
+
+    reply = agent.chat(session, "我以后喜欢先检索验证。顺便问下我之前说的目标？")
+
+    # 含只读检索工具，不能快速路径收尾
+    assert reply == "你的目标是转岗大模型应用工程师。"
+    assert len(llm.calls) == 2
+    assert stack.manager.get_session_persona(session.session_id).summary == "喜欢检索验证"
+
+
+def test_agent_falls_back_to_loop_when_write_tool_errors(stack: SimpleNamespace) -> None:
+    llm = FakeLLM(
+        [
+            LLMResponse(
+                content="已经记下了。",
+                tool_calls=[ToolCall(id="c1", name="core_memory_update", arguments="{}")],
+            ),
+            LLMResponse(content="抱歉，刚才写入画像失败了。"),
+        ]
+    )
+    agent = MemoryAgent(stack.manager, llm, max_tool_rounds=3)
+    session = agent.start_session("u_write_error")
+
+    reply = agent.chat(session, "帮我记住：我喜欢表格。")
+
+    # core_memory_update 参数无效返回 error -> 回到正常循环，让模型看到错误并修正答复
+    assert reply == "抱歉，刚才写入画像失败了。"
+    assert len(llm.calls) == 2
+    tool_messages = [message for message in llm.calls[1]["messages"] if message["role"] == "tool"]
+    assert "error" in json.loads(tool_messages[0]["content"])
+
+
+def test_agent_executes_multiple_read_tools_in_one_round(stack: SimpleNamespace) -> None:
+    llm = FakeLLM(
+        [
+            LLMResponse(
+                tool_calls=[
+                    ToolCall(id="c1", name="recollection_search", arguments='{"query": "目标"}'),
+                    ToolCall(id="c2", name="archive_search", arguments='{"query": "目标"}'),
+                ]
+            ),
+            LLMResponse(content="查到了，你想转岗大模型应用工程师。"),
+        ]
+    )
+    agent = MemoryAgent(stack.manager, llm, max_tool_rounds=3)
+    session = agent.start_session("u_parallel_read")
+    events: list[dict] = []
+
+    reply = agent.chat(session, "我之前说的目标是什么？", events.append)
+
+    assert reply == "查到了，你想转岗大模型应用工程师。"
+    assert len(llm.calls) == 2
+    call_names = [event["name"] for event in events if event["type"] == "tool_call"]
+    assert call_names == ["recollection_search", "archive_search"]
+    tool_messages = [message for message in llm.calls[1]["messages"] if message["role"] == "tool"]
+    assert [message["tool_call_id"] for message in tool_messages] == ["c1", "c2"]
+    assert all("error" not in json.loads(message["content"]) for message in tool_messages)

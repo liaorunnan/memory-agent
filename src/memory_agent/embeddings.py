@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
-from openai import OpenAI
+import httpx
+from openai import DefaultHttpxClient, OpenAI
 
 from .exceptions import EmbeddingError
 
@@ -43,6 +44,14 @@ class OpenAIEmbedder:
             "base_url": base_url,
             "timeout": timeout,
             "max_retries": max_retries,
+            # 与聊天客户端同理：延长 keep-alive 复用，检索与后台入库不必频繁重新握手
+            "http_client": DefaultHttpxClient(
+                limits=httpx.Limits(
+                    max_connections=50,
+                    max_keepalive_connections=10,
+                    keepalive_expiry=120.0,
+                )
+            ),
         }
         if extra_headers:
             client_kwargs["default_headers"] = dict(extra_headers)
@@ -50,6 +59,14 @@ class OpenAIEmbedder:
         self.model = model
         self._dim = int(dim)
         self.send_dimensions = send_dimensions
+
+    def warmup(self, timeout: float = 10.0) -> bool:
+        """预热到网关的连接（GET /models，不消耗配额）；失败返回 False。"""
+        try:
+            self._client.with_options(timeout=timeout, max_retries=0).models.list()
+            return True
+        except Exception:  # pragma: no cover - 外部网关不可用时静默跳过
+            return False
 
     @property
     def dim(self) -> int:

@@ -4,7 +4,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
-from openai import OpenAI
+import httpx
+from openai import DefaultHttpxClient, OpenAI
 
 from .exceptions import LLMError
 
@@ -50,12 +51,29 @@ class OpenAIChatClient:
             "base_url": base_url,
             "timeout": timeout,
             "max_retries": max_retries,
+            # 长连接池：httpx 默认空闲 5 秒即断开复用连接，这里延长到 120 秒，
+            # 用户思考后发送下一条时无需重新 TCP/TLS 握手
+            "http_client": DefaultHttpxClient(
+                limits=httpx.Limits(
+                    max_connections=100,
+                    max_keepalive_connections=20,
+                    keepalive_expiry=120.0,
+                )
+            ),
         }
         if extra_headers:
             client_kwargs["default_headers"] = dict(extra_headers)
         self._client = OpenAI(**client_kwargs)
         self.model = model
         self.temperature = temperature
+
+    def warmup(self, timeout: float = 10.0) -> bool:
+        """预热到网关的连接（GET /models，不消耗推理配额）；失败返回 False，不影响主流程。"""
+        try:
+            self._client.with_options(timeout=timeout, max_retries=0).models.list()
+            return True
+        except Exception:  # pragma: no cover - 外部网关不可用时静默跳过
+            return False
 
     def chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None) -> LLMResponse:
         kwargs: dict[str, Any] = {"model": self.model, "messages": messages}
