@@ -40,15 +40,23 @@ def web(stack: SimpleNamespace):
         embedding_dim=1024,
     )
     app = create_app(agent=agent, settings=settings)
-    with TestClient(app) as client:
-        yield SimpleNamespace(
-            client=client,
-            llm=llm,
-            agent=agent,
-            manager=agent.manager,
-            stack=stack,
-            app=app,
-        )
+    try:
+        with TestClient(app) as client:
+            yield SimpleNamespace(
+                client=client,
+                llm=llm,
+                agent=agent,
+                manager=agent.manager,
+                stack=stack,
+                app=app,
+            )
+    finally:
+        agent.close()
+
+
+def wait_memory(web: SimpleNamespace, session_id: str) -> None:
+    """等待后台记忆录入队列排空（测试中显式同步，主流程本身不等待）。"""
+    web.agent.wait_for_memory(session_id, timeout=5)
 
 
 def test_web_serves_ui_assets_and_health(web: SimpleNamespace) -> None:
@@ -133,23 +141,26 @@ def test_stream_chat_tool_events_persona_search_and_end(web: SimpleNamespace) ->
 
     done = next(payload for name, payload in events if name == "done")
     assert done["turn_index"] == 1
-    assert done["recollection_created"] is False
-    assert done["window_progress"] == 1 and done["window_size"] == 5
+    assert done["recollection_created"] is None
+    assert done["memory_async"] is True
+    assert isinstance(done["memory_pending"], int)
     assert done["turn_count"] == 1
     assert done["persona"]["summary"] == "在上海做后端的工程师"
     assert "喜欢表格对比" in done["persona_markdown"]
 
-    # 会话中人物画像只在 Redis 工作副本：PG 仍为初始版本
+    # 后台队列异步完成：会话中人物画像只在 Redis 工作副本，PG 仍为初始版本
+    wait_memory(web, sid)
     pg_inside = manager.get_core_memory("web_user")
     assert pg_inside.version == 1 and pg_inside.persona.is_empty()
     assert manager.get_session_persona(sid).summary == "在上海做后端的工程师"
-    # 归档记忆自动写入两条消息
+    # 归档记忆由后台队列写入两条消息
     assert len(stack.vector.archives) == 2
 
-    # 会话快照恢复：历史消息 + 人物画像 + 窗口进度
+    # 会话快照恢复：历史消息 + 人物画像 + 窗口进度 + 后台队列状态
     snapshot = client.get(f"/api/sessions/{sid}").json()
     assert [msg["role"] for msg in snapshot["messages"]] == ["user", "assistant"]
     assert snapshot["turn_count"] == 1 and snapshot["window_progress"] == 1
+    assert snapshot["memory_pending"] == 0 and snapshot["memory_error"] is None
     assert snapshot["persona"]["summary"] == "在上海做后端的工程师"
 
     # 记忆检索：归档原话命中，暂无回溯记忆
@@ -213,10 +224,15 @@ def test_non_stream_chat_five_turns_trigger_recollection_and_search(web: SimpleN
         body = resp.json()
         assert body["reply"].startswith(f"这是第{index}轮的回答")
         assert body["turn_index"] == index
-        assert body["recollection_created"] is (index == 5)
+        assert body["recollection_created"] is None
+        assert body["memory_async"] is True
         assert body["session"]["turn_count"] == index
-        assert body["session"]["window_progress"] == (0 if index == 5 else index)
         assert body["tools"] == []
+        # 主流程不等待记忆录入；测试在轮询前显式等待后台队列
+        wait_memory(web, sid)
+        snap = client.get(f"/api/sessions/{sid}").json()
+        assert snap["window_progress"] == (0 if index == 5 else index)
+        assert snap["memory_pending"] == 0 and snap["turn_count"] == index
 
     assert len(stack.summarizer.calls) == 1
     assert len(stack.vector.recollections) == 1

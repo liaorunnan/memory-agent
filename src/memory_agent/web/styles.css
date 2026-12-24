@@ -1590,6 +1590,12 @@ svg {
   color: var(--core-deep);
 }
 
+.meta-pill.error {
+  background: #fdecec;
+  border-color: #f3c8c8;
+  color: #a33a3a;
+}
+
 .system-notice {
   align-self: center;
   max-width: 92%;

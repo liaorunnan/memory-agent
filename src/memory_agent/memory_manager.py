@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import logging
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 from uuid import uuid4
 
@@ -105,6 +108,20 @@ class MemoryManager:
         self.session_ttl_seconds = int(session_ttl_seconds)
         self.timezone_name = normalize_timezone_name(timezone_name)
         self._closed = False
+        # 会话状态（SessionState）按 session_id 串行读改写，避免主流程更新画像
+        # 与后台记忆录入更新 turn_count 相互覆盖
+        self._session_locks: dict[str, threading.RLock] = {}
+        self._session_locks_guard = threading.Lock()
+
+    @contextmanager
+    def _session_guard(self, session_id: str) -> Iterator[None]:
+        with self._session_locks_guard:
+            lock = self._session_locks.get(session_id)
+            if lock is None:
+                lock = threading.RLock()
+                self._session_locks[session_id] = lock
+        with lock:
+            yield
 
     # ------------------------------------------------------------ lifecycle
     def init_schema(self) -> None:
@@ -205,50 +222,72 @@ class MemoryManager:
         replace: dict[str, list[str]] | None = None,
     ) -> Persona:
         """增量更新会话中的人物画像工作副本（只写 Redis，不回写 PG）。"""
-        session = self.get_session(session_id)
-        current = self.get_session_persona(session_id)
-        updated = current.apply_update(summary=summary, append=append, remove=remove, replace=replace)
-        self.working_store.set_working_persona(session.user_id, updated, self._persona_ttl)
-        session.persona_dirty = True
-        self.working_store.save_session(session, self.session_ttl_seconds)
-        return updated
+        with self._session_guard(session_id):
+            session = self.get_session(session_id)
+            current = self.get_session_persona(session_id)
+            updated = current.apply_update(summary=summary, append=append, remove=remove, replace=replace)
+            self.working_store.set_working_persona(session.user_id, updated, self._persona_ttl)
+            session.persona_dirty = True
+            self.working_store.save_session(session, self.session_ttl_seconds)
+            return updated
 
-    def record_turn(self, session_id: str, user_text: str, assistant_text: str) -> TurnRecordResult:
-        """记录一轮完整对话：归档两条消息 -> 写入回溯窗口缓冲 -> 满窗口则生成回溯总结。"""
+    def record_turn(
+        self,
+        session_id: str,
+        user_text: str,
+        assistant_text: str,
+        *,
+        turn_index: int | None = None,
+        created_at: int | None = None,
+    ) -> TurnRecordResult:
+        """记录一轮完整对话：归档两条消息 -> 写入回溯窗口缓冲 -> 满窗口则生成回溯总结。
+
+        可显式传入 turn_index / created_at（后台录入队列在主流程回复时已确定轮次），
+        未传入时按会话当前 turn_count + 1 计算。SessionState 的 turn_count 更新会
+        重新读取最新状态并只改 turn_count，避免覆盖同时发生的 persona_dirty。
+        """
         session = self.get_session(session_id)
         if not isinstance(user_text, str) or not user_text.strip():
             raise ValueError("user_text 不能为空")
         if not isinstance(assistant_text, str) or not assistant_text.strip():
             raise ValueError("assistant_text 不能为空")
 
-        turn_index = session.turn_count + 1
-        created_at = now_ts()
+        if turn_index is not None:
+            if isinstance(turn_index, bool) or int(turn_index) < 1:
+                raise ValueError("turn_index 必须是大于等于 1 的整数")
+            effective_turn_index = int(turn_index)
+        else:
+            effective_turn_index = session.turn_count + 1
+        effective_created_at = int(created_at) if created_at is not None else now_ts()
 
         user_archive = self.append_archive(
             user_id=session.user_id,
             session_id=session.session_id,
-            turn_index=turn_index,
+            turn_index=effective_turn_index,
             role="user",
             content=user_text,
-            created_at=created_at,
+            created_at=effective_created_at,
         )
         assistant_archive = self.append_archive(
             user_id=session.user_id,
             session_id=session.session_id,
-            turn_index=turn_index,
+            turn_index=effective_turn_index,
             role="assistant",
             content=assistant_text,
-            created_at=created_at,
+            created_at=effective_created_at,
         )
 
-        session.turn_count = turn_index
-        self.working_store.save_session(session, self.session_ttl_seconds)
+        with self._session_guard(session_id):
+            current = self.get_session(session_id)
+            if current.turn_count < effective_turn_index:
+                current.turn_count = effective_turn_index
+                self.working_store.save_session(current, self.session_ttl_seconds)
 
         turn = DialogueTurn(
-            turn_index=turn_index,
+            turn_index=effective_turn_index,
             user=user_text,
             assistant=assistant_text,
-            created_at=created_at,
+            created_at=effective_created_at,
         )
         buffer = self.working_store.append_buffer_turn(session_id, turn, self.session_ttl_seconds)
 
@@ -261,7 +300,7 @@ class MemoryManager:
         self.working_store.set_buffer(session_id, buffer, self.session_ttl_seconds)
 
         return TurnRecordResult(
-            turn_index=turn_index,
+            turn_index=effective_turn_index,
             archive_ids=[user_archive.id, assistant_archive.id],
             recollection_ids=recollection_ids,
         )

@@ -483,8 +483,14 @@
     wrap.className = "msg-meta";
     const parts = [];
     if (meta.turnIndex) parts.push(`第 ${meta.turnIndex} 轮`);
-    if (meta.turnIndex) parts.push("已归档");
-    if (typeof meta.windowProgress === "number") parts.push(`回溯窗口 ${meta.windowProgress}/${meta.windowSize}`);
+    if (meta.turnIndex) {
+      if (meta.memoryPending) parts.push("记忆归档中…");
+      else if (meta.memoryError) parts.push("记忆归档失败");
+      else parts.push("已归档");
+    }
+    if (!meta.memoryPending && !meta.hideWindowProgress && typeof meta.windowProgress === "number") {
+      parts.push(`回溯窗口 ${meta.windowProgress}/${meta.windowSize}`);
+    }
     for (const text of parts) {
       const span = document.createElement("span");
       span.textContent = text;
@@ -494,6 +500,13 @@
       const pill = document.createElement("span");
       pill.className = "meta-pill accent";
       pill.textContent = "已生成回溯总结";
+      wrap.appendChild(pill);
+    }
+    if (meta.memoryError) {
+      const pill = document.createElement("span");
+      pill.className = "meta-pill error";
+      pill.textContent = "后台录入失败";
+      pill.title = String(meta.memoryError);
       wrap.appendChild(pill);
     }
     if (meta.personaChanged) {
@@ -584,14 +597,14 @@
     scrollToBottom();
   }
 
-  function updateMessageEl(msg) {
+  function updateMessageEl(msg, scroll = true) {
     const old = document.querySelector(`[data-msg-id="${msg.id}"]`);
     if (!old) {
       renderMessages();
       return;
     }
     old.replaceWith(buildMessageEl(msg));
-    scrollToBottom();
+    if (scroll) scrollToBottom();
   }
 
   function renderPersona(prevPersonaJson = null) {
@@ -660,7 +673,7 @@
     if (!disabled) {
       input.placeholder = "和 MemoryAgent 聊聊…（Enter 发送，Shift + Enter 换行）";
     } else if (!ended) {
-      input.placeholder = "正在思考并读写记忆，请稍候…";
+      input.placeholder = "正在思考，请稍候…";
     }
   }
 
@@ -759,12 +772,16 @@
             turn_count: data.turn_count,
             window_progress: data.window_progress,
             window_size: data.window_size,
+            memory_pending: Number(data.memory_pending) || 0,
+            memory_error: data.memory_error || null,
             core_version: data.core_version ?? state.session.core_version,
           };
         }
         const personaChanged = JSON.stringify(state.session.persona) !== prevPersonaJson;
         msg.meta = {
           turnIndex: data.turn_index,
+          memoryPending: Number(data.memory_pending) > 0,
+          memoryError: data.memory_error || null,
           recollectionCreated: Boolean(data.recollection_created),
           windowProgress: Number(data.window_progress) || 0,
           windowSize: Number(data.window_size) || 5,
@@ -792,6 +809,39 @@
       updateActionButtons();
     } catch (_) {
       /* 会话可能已结束，忽略 */
+    }
+  }
+
+  // 记忆录入在后台进行：回复先返回并解锁输入，前端轮询快照直到本会话后台队列清空
+  async function waitForMemoryIngestion(sessionId, assistantMsg, turnIndex) {
+    for (let attempt = 0; attempt < 45; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 500 : 1200));
+      if (!state.session || state.session.session_id !== sessionId || state.session.ended) return;
+      let payload;
+      try {
+        payload = await api(`/api/sessions/${encodeURIComponent(sessionId)}`);
+      } catch (_) {
+        return;
+      }
+      if (!state.session || state.session.session_id !== sessionId || state.session.ended) return;
+      state.session = { ...state.session, ...payload };
+      renderSidebar();
+      updateActionButtons();
+      if (Number(payload.memory_pending) === 0) {
+        if (assistantMsg && assistantMsg.meta && assistantMsg.meta.turnIndex === turnIndex) {
+          assistantMsg.meta.memoryPending = false;
+          assistantMsg.meta.memoryError = payload.memory_error || null;
+          // 仅最新一轮展示最终回溯窗口进度；更早的待完成消息避免显示之后轮次的进度
+          if (Number(payload.turn_count) === turnIndex) {
+            assistantMsg.meta.windowProgress = Number(payload.window_progress) || 0;
+            assistantMsg.meta.windowSize = Number(payload.window_size) || 5;
+          } else {
+            assistantMsg.meta.hideWindowProgress = true;
+          }
+          updateMessageEl(assistantMsg, false);
+        }
+        return;
+      }
     }
   }
 
@@ -846,7 +896,11 @@
       updateComposer();
       updateActionButtons();
       renderSidebar();
-      if (!assistantMsg.meta) refreshSessionSnapshot();
+      if (!assistantMsg.meta) {
+        await refreshSessionSnapshot();
+      } else if (assistantMsg.meta.memoryPending) {
+        void waitForMemoryIngestion(sessionId, assistantMsg, assistantMsg.meta.turnIndex);
+      }
       if (!assistantMsg.pending && window.innerWidth > 960 && state.session && !state.session.ended) {
         $("#composer-input").focus();
       }

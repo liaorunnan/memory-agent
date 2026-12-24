@@ -73,7 +73,8 @@ def test_agent_injects_persona_updates_redis_and_flushes_to_pg_on_end(stack: Sim
     pg_inside = stack.manager.get_core_memory("u1")
     assert pg_inside.version == 1 and pg_inside.persona.summary == "老用户"
 
-    # 本轮已自动归档完整对话（user + assistant）
+    # 本轮已自动归档完整对话（user + assistant），由后台队列异步完成
+    agent.wait_for_memory(session.session_id, timeout=5)
     archived = {memory.role: memory.content for memory in stack.vector.archives.values()}
     assert archived == {
         "user": "我是在深圳做后端的，以后回答尽量用表格对比。",
@@ -105,6 +106,8 @@ def test_agent_keeps_history_and_recalls_archived_conversation(stack: SimpleName
     session = agent.start_session("u2")
 
     assert agent.chat(session, "我在杭州做数据分析。") == "收到，你在杭州做数据分析。"
+    # 后台录入完成后再发起下一轮，保证 archive_search 能检索到第一轮归档
+    agent.wait_for_memory(session.session_id, timeout=5)
     assert agent.chat(session, "你还记得我做什么工作吗？") == "你之前说你在杭州做数据分析。"
     assert len(llm.calls) == 3
 
@@ -125,7 +128,8 @@ def test_agent_keeps_history_and_recalls_archived_conversation(stack: SimpleName
     assert payload["count"] >= 1
     assert any("我在杭州做数据分析" in result["content"] for result in payload["results"])
 
-    # 两轮对话共归档 4 条消息
+    # 两轮对话共归档 4 条消息（后台队列异步写入）
+    agent.wait_for_memory(session.session_id, timeout=5)
     assert len(stack.vector.archives) == 4
 
 
@@ -136,6 +140,7 @@ def test_agent_five_turns_trigger_recollection_summary(stack: SimpleNamespace) -
 
     for index in range(1, 6):
         assert agent.chat(session, f"第{index}个话题") == f"回复{index}"
+    agent.wait_for_memory(session.session_id, timeout=5)
     assert len(stack.summarizer.calls) == 1
     assert len(stack.vector.recollections) == 1
     assert len(stack.vector.archives) == 10
@@ -143,6 +148,7 @@ def test_agent_five_turns_trigger_recollection_summary(stack: SimpleNamespace) -
 
     # 第 6 轮进入新窗口，不触发新总结
     agent.chat(session, "第6个话题")
+    agent.wait_for_memory(session.session_id, timeout=5)
     assert len(stack.summarizer.calls) == 1
     buffer = stack.working.get_buffer(session.session_id)
     assert [turn.turn_index for turn in buffer] == [6]
@@ -187,13 +193,14 @@ def test_agent_observer_emits_tool_and_turn_events(stack: SimpleNamespace) -> No
 
     assert reply == "完成"
     types = [event["type"] for event in events]
-    assert types == ["thinking", "tool_call", "tool_result", "thinking", "turn_recorded"]
+    assert types == ["thinking", "tool_call", "tool_result", "thinking", "turn_queued"]
     assert events[1]["name"] == "core_memory_get"
     result_payload = json.loads(events[2]["result"])
     assert result_payload["persona"]["summary"] == ""
     assert events[-1]["turn_index"] == 1
-    assert events[-1]["archive_ids"]
-    assert events[-1]["recollection_ids"] == []
+    assert events[-1]["pending"] is True
+    agent.wait_for_memory(session.session_id, timeout=5)
+    assert len(stack.vector.archives) == 2
 
 
 def test_agent_rejects_empty_message(stack: SimpleNamespace) -> None:

@@ -90,7 +90,7 @@ def main(argv: list[str] | None = None) -> int:
             except Exception as exc:
                 print(f"[结束会话失败] {exc}", file=sys.stderr)
                 exit_code = 1
-        agent.manager.close()
+        agent.close()
     return exit_code
 
 

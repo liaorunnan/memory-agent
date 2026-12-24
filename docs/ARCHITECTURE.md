@@ -10,7 +10,8 @@
 | 数据模型 | `models.py` | `Persona`、`CoreMemory`、`RecollectionMemory`、`ArchiveMemory`、`DialogueTurn`、`SessionState` 及结果模型 |
 | `MemoryManager` | `memory_manager.py` | 三层记忆统一 CRUD + 会话生命周期（PG→Redis 载入、窗口总结、Redis→PG 回写） |
 | `MemoryToolbox` | `tools.py` | 7 个 function calling 工具 schema 与调度，错误转 JSON 回填 |
-| `MemoryAgent` | `agent.py` | 对话循环：每轮注入画像 → LLM + 工具循环 → 自动归档 / 推进回溯窗口；支持 observer 事件回调 |
+| `MemoryAgent` | `agent.py` | 对话循环：每轮注入画像 → LLM + 工具循环 → 立即返回回复并提交后台记忆任务；支持 observer 事件回调 |
+| `BackgroundIngestor` | `ingestion.py` | 后台记忆录入队列：单会话严格串行、跨会话线程池并发、失败隔离、支持等待排空 |
 | `LLMSummarizer` | `summarizer.py` | 把「上一轮总结 + 最近 N 轮带说话时间的对话」压缩为回溯摘要（相对日期改写为绝对日期） |
 | 时间工具 | `time_utils.py` | 时区解析（默认 `Asia/Shanghai`）、Unix 秒转 `created_at_text`、当前时间字符串（`format_now` / `format_timestamp`） |
 | 存储适配 | `stores/pg_core.py`、`stores/redis_working.py`、`stores/milvus_memory.py` | 分别实现 `CoreStore`、`WorkingStore`、`VectorStore` 协议 |
@@ -179,27 +180,27 @@ sequenceDiagram
 - `get_session_persona(session_id)` 若发现工作副本缺失（例如人为清理 / 过期），会从 PG 重新载入兜底。
 - 工具 `core_memory_update` 调用的就是 `update_session_persona`；`MemoryAgent` 在工具执行后立即重建 system prompt，确保模型在后续工具轮次中看到最新画像。
 
-### 4.3 每轮记录与回溯窗口
+### 4.3 每轮记录与回溯窗口（后台异步执行）
 
-`record_turn` 顺序：
+`MemoryAgent.chat` 在得到最终回答后立即返回：同步只更新进程内 `session.history`、递增 `AgentSession.turn_count` 并通过 `BackgroundIngestor.submit(session_id, user_text, assistant_text, turn_index=..., created_at=...)` 提交后台任务；随后由后台队列调用 `record_turn`：
 
-1. 校验 `user_text` / `assistant_text` 非空。
-2. `turn_index = session.turn_count + 1`；生成同一 `created_at` 的时间戳。
-3. `append_archive` 两次（user 后 assistant），各自 embed + Milvus upsert。
-4. 更新并保存 `SessionState(turn_count=turn_index)`。
-5. 把 `DialogueTurn` 追加到 Redis buffer。
-6. `while len(buffer) >= window`：取前 `window` 轮调 `_summarize_and_save`；记录新回溯 ID；从 buffer 移除已消费轮次。
-7. 把剩余 buffer 写回 Redis（为空则删除 key）。
+1. 校验 `user_text` / `assistant_text` 非空；未显式传 `turn_index` 时按 `session.turn_count + 1` 计算。
+2. `append_archive` 两次（user 后 assistant），各自 embed + Milvus upsert。
+3. 在 `_session_guard(session_id)` 内重新读取最新 `SessionState`，仅在不小于当前值时更新 `turn_count` 并保存（避免覆盖主流程并发写入的 `persona_dirty`）。
+4. 把 `DialogueTurn` 追加到 Redis buffer。
+5. `while len(buffer) >= window`：取前 `window` 轮调 `_summarize_and_save`；记录新回溯 ID；从 buffer 移除已消费轮次。
+6. 把剩余 buffer 写回 Redis（为空则删除 key）。
 
 `_summarize_and_save`：
 
 - 读取「上一轮总结」（同 `_load_latest_summary`），调用 `self.summarizer.summarize(previous, turns)`。
 - 校验摘要非空并写入 `save_recollection`（截断 ≤ 4000 字符、embedding、Milvus upsert、更新 Redis 最近总结缓存）。
 
-错误行为：若第 6 步总结失败（如 LLM 报错），异常向上抛出；归档、轮次计数和 buffer 均已更新，下一轮 `record_turn` 会再次满足 `len(buffer) >= window` 并重试总结（自愈）。若未配置 `summarizer` 会在满窗口时抛 `SummarizationError`。
+错误行为：若第 5 步总结失败（如 LLM 报错）或归档 embedding / Milvus 失败，异常在后台任务中记录日志并写入 `last_error(session_id)`（快照 `memory_error`），主流程不受影响；同会话后续任务继续按序执行。若未配置 `summarizer` 会在满窗口时抛 `SummarizationError`。
 
 ### 4.4 会话结束
 
+0. `MemoryAgent.end_session` 先调用 `ingestor.wait_session(session_id)` 等待该会话后台记忆队列全部完成（避免 Redis 清理与后台写入竞争、保证缓冲区完整）。
 1. `get_working_persona`；若 `persona_dirty` 且副本存在 → `core_store.upsert` 回写 PG（`version + 1`），`persona_flushed=True`。
 2. 若 `persona_dirty` 但工作副本不存在（极端过期场景）→ 跳过回写并记录 warning，不用空对象覆盖 PG。
 3. 若 buffer 非空且 `SUMMARY_ON_END` → 对剩余轮次做一次收尾总结（覆盖区间为 buffer 首尾轮次）。
@@ -220,7 +221,7 @@ sequenceDiagram
 | | `get_recollection_progress(session_id)` | 返回 `(已积累轮数, 窗口大小)` 供 UI 展示；会话不存在抛 `SessionNotFoundError` |
 | | `get_session_persona(session_id)` | 读 Redis 工作副本，缺失回退 PG |
 | | `update_session_persona(session_id, summary/append/remove/replace)` | 增量更新 Redis 工作副本并标记 dirty |
-| | `record_turn(session_id, user_text, assistant_text)` | 见 §4.3 |
+| | `record_turn(session_id, user_text, assistant_text, *, turn_index=None, created_at=None)` | 见 §4.3（支持显式轮次/时间；`SessionState` 更新按会话加锁防止丢更新） |
 | | `end_session(session_id)` | 见 §4.4 |
 | 回溯记忆 | `save_recollection(user_id, session_id, summary, turn_start, turn_end, created_at=None)` | 向量化写入 + 更新最近总结缓存 |
 | | `get_recollection(memory_id)` | 按 ID 取 |
@@ -266,8 +267,9 @@ sequenceDiagram
 2. 最多循环 `AGENT_MAX_TOOL_ROUNDS + 1` 次 LLM 调用：
    - 若模型返回 `tool_calls` 且未达到工具轮数上限：追加 assistant(tool_calls) 消息 → 逐个执行工具并追加 `role="tool"` 消息 → 重建 system prompt → 继续调用 LLM。
    - 否则取 `content.strip()` 作为最终回答；空回答或工具轮数耗尽仍无回答抛 `AgentLoopError`（本轮不归档）。
-3. 调用 `manager.record_turn(session_id, user_message, final_answer)` 完成归档与窗口推进。
+3. 回复获取后**立即返回**：更新 `session.history`、递增 `AgentSession.turn_count` 并调用 `ingestor.submit(..., turn_index, created_at)` 提交后台记忆任务；不等待归档/总结。
 4. 把本轮 user / assistant 消息追加到 `session.history`，超过 `AGENT_HISTORY_MAX_TURNS * 2` 条时截断最早消息。
+5. 会话结束 / 新建会话替换时：`end_session` 先 `ingestor.wait_session` 等待后台队列排空，再由 `MemoryManager.end_session` 回写 PG、收尾总结剩余 buffer、清理 Redis。
 
 工具交互消息不回填进 `session.history`（下一轮只保留最终问答），但画像与记忆已持久化，模型仍可通过工具重新检索。
 
@@ -276,7 +278,8 @@ sequenceDiagram
 - `{"type": "thinking", "round": int}`：每次调用 LLM 前触发。
 - `{"type": "tool_call", "name": str, "arguments": str}`：执行工具前触发。
 - `{"type": "tool_result", "name": str, "arguments": str, "result": str}`：工具执行后触发（`result` 为工具返回的 JSON 字符串）。
-- `{"type": "turn_recorded", "turn_index": int, "archive_ids": [...], "recollection_ids": [...]}`：本轮归档与回溯窗口推进完成。
+- `{"type": "turn_queued", "turn_index": int, "pending": True}`：本轮回复已完成且记忆任务已提交后台队列（不再同步等待归档/总结）。
+- `{"type": "memory_error", "message": str}`：仅提交后台任务本身失败时触发（如队列已关闭）；主流程仍返回回复。
 
 观察者回调抛出的异常会被捕获并记 warning，不影响对话主流程。
 
@@ -335,7 +338,8 @@ sequenceDiagram
 | 会话中未修改画像 | `end_session` 不回写 PG（`persona_flushed=false`，version 不变），清理工作副本 |
 | 多次修改画像 | 会话中只更新 Redis；结束只触发一次 PG version + 1 |
 | 工作副本异常丢失 | 读取时回退 PG；结束跳过回写并 warning |
-| 第 5 轮总结失败 | 本轮异常上抛；buffer 仍保留 5 轮，下一轮重试总结 |
+| 第 5 轮总结失败 / 后台 embed、Milvus 失败 | 后台任务记日志并写 `last_error(session_id)`（快照 `memory_error`），主流程回复不受影响；同会话后续任务继续按序执行（buffer 已含失败轮次时下一轮会重试总结） |
+| 后台记忆队列（`BackgroundIngestor`） | 同会话严格串行、跨会话线程池（默认 4 线程并发）；`end_session` / `close()` 等待排空；服务重启时未完成的后台任务会丢失（与活跃会话在进程内一致） |
 | 摘要为空 | `SummarizationError` |
 | Redis 最近总结缓存丢失 | 从 Milvus 最新回溯记忆回填（按 `(created_at, id)`） |
 | 跨用户检索 | `filter user_id ==` 标量过滤，恒不返回其他用户记录 |
@@ -345,9 +349,9 @@ sequenceDiagram
 | 超长摘要 / 消息 | 截断并加 `…`；归档截断记 warning |
 | Milvus 已有 collection 维度与配置不符 | `init_schema` 抛 `ValueError` 并给出维度提示 |
 | Milvus 不可用 | `start_session` / `record_turn` 等抛存储异常；CLI 打印失败信息并尽量收尾 |
-| 同会话并发对话 | `POST .../chat` 或 `.../chat/stream` 返回 `409`；进行中不能 `end` |
-| 同一用户新建 Web 会话 | 先自动结束该用户已有活跃会话（等待其锁，回写画像/收尾总结），再创建新会话 |
-| Web 对话流内异常（LLM/存储/工具轮数超限） | SSE 发送 `error` 事件；本轮不归档、不推进轮次，会话仍可继续下一条消息 |
+| 同会话并发对话 | `POST .../chat` 或 `.../chat/stream` 返回 `409`；进行中不能 `end`（生成回复期间持锁；回复后后台录入不持锁，可继续发下一条） |
+| 同一用户新建 Web 会话 | 先自动结束该用户已有活跃会话（等待其锁，等待后台录入排空，回写画像/收尾总结），再创建新会话 |
+| Web 对话流内异常（LLM/存储/工具轮数超限） | SSE 发送 `error` 事件；本轮不提交记忆任务、不推进轮次，会话仍可继续下一条消息 |
 | 对已结束/不存在的会话发请求 | `GET /chat /end /search` 返回 `404`（校验错误如空消息为 `400`、非法 layer 为 `422`） |
 | opencode 网关缺少 session 头 | 网关返回 400；配置 `LLM_SESSION` 后由 SDK 默认请求头携带 `x-opencode-session` |
 
@@ -373,6 +377,8 @@ sequenceDiagram
 - `SessionRegistry`：进程内 `session_id -> ActiveSession{agent_session, asyncio.Lock}`，`create_lock` 串行化会话创建。
 - `POST /api/sessions`：若同一 `user_id` 已有活跃会话，先逐个等待其 `lock` 并调用 `agent.end_session`（回写画像、收尾总结、清理 Redis），再 `start_session` 并登记新会话；旧会话结束失败只记 warning 不阻塞新会话。
 - 对话（流式与非流式）及结束接口都会检查并持有 `ActiveSession.lock`：进行中再次请求对话或结束返回 `409`；`GET /api/sessions/{id}` 只读快照不加锁；会话结束成功后从注册表移除，后续访问返回 `404`。
+- `ActiveSession.lock` 只覆盖回复生成阶段；回复完成后记忆录入在 `BackgroundIngestor` 后台执行，不阻塞下一条消息（新对话可立即进入）；`end_session` 会等待该会话后台队列清空后再收尾。
+- 会话快照 `GET /api/sessions/{id}` 额外返回 `memory_pending`（该会话排队/运行中的后台记忆任务数）与 `memory_error`（最近一次后台失败原因，新任务提交时清空）；`turn_count` 取 Redis 与已回复轮次 `AgentSession.turn_count` 的较大值，`window_progress` 以后台完成的 Redis buffer 为准（后台未完成时会短暂滞后）。
 - 进程重启后内存会话表丢失：未结束会话无法通过 `GET` 恢复（历史消息仅存在进程内 `AgentSession.history`），但 PG / Redis / Milvus 中的持久记忆不受影响。
 
 ### 11.3 SSE 事件协议
@@ -386,10 +392,10 @@ sequenceDiagram
 | `tool_start` | 执行记忆工具前 | `name`、`label`、`layer`（`core`/`recollection`/`archive`）、`detail`（查询词 / 摘要等） |
 | `tool_end` | 工具返回后 | `name`、`label`、`layer`、`ok`、`summary`（如「命中 N 条」「已写入 Redis 工作副本」或失败原因）、`detail` |
 | `final` | 得到最终回答 | `content` |
-| `done` | 本轮归档与窗口推进完成 | 会话快照字段（`persona`/`persona_markdown`/`turn_count`/`window_progress`/`window_size`/`core_version`）+ `turn_index` + `recollection_created` |
+| `done` | 回复已返回且后台记忆任务已入队（流立即关闭） | 会话快照字段（`persona`/`persona_markdown`/`turn_count`/`window_progress`/`window_size`/`memory_pending`/`memory_error`/`core_version`）+ `turn_index` + `memory_async: true` + `recollection_created: null` |
 | `error` | 本轮异常（LLM / 存储 / 工具轮数超限） | `message` |
 
-- 实现：`chat_stream` 在持有会话锁的异步生成器中启动 `asyncio.create_task(asyncio.to_thread(worker))`；worker 执行 `agent.chat(..., observer)`，observer 通过 `loop.call_soon_threadsafe(queue.put_nowait, event)` 投递事件；生成器消费队列并用 `_translate_agent_event` 翻译为 SSE；结束后 worker 投递 `__final__`（含最终回答与会话快照）及 `None` 哨兵。异常被 worker 捕获并投递 `__error__` → SSE `error`，会话保持可继续使用（本轮未归档、轮次未增加）。
+- 实现：`chat_stream` 在持有会话锁的异步生成器中启动 `asyncio.create_task(asyncio.to_thread(worker))`；worker 执行 `agent.chat(..., observer)`，observer 通过 `loop.call_soon_threadsafe(queue.put_nowait, event)` 投递事件；生成器消费队列并用 `_translate_agent_event` 翻译为 SSE；得到最终回答后 worker 投递 `__final__`（含最终回答与会话快照）及 `None` 哨兵，流随即关闭。后台记忆任务继续在 `BackgroundIngestor` 执行，完成状态由 `GET /api/sessions/{id}` 快照（`memory_pending`）体现。异常被 worker 捕获并投递 `__error__` → SSE `error`，会话保持可继续使用（本轮未提交记忆任务、轮次未增加）。
 - `chat_once`（非流式）使用同一 observer 收集事件，返回 `reply/session/turn_index/recollection_created/tools`；`tools` 仅保留 `tool_start` / `tool_end` 两类翻译事件。
 - 工具标签映射 `TOOL_META` 与结果摘要 `_tool_result_summary` 位于 `server.py`；SSE 层不直接暴露记忆内部 ID 以外的敏感信息。
 
@@ -408,6 +414,7 @@ sequenceDiagram
 - 流式消费：`fetch(..., {method:"POST"}).body.getReader()` + `TextDecoder`，按 `\n\n` 切分 SSE 块；`status/tool_start/tool_end/final/done/error` 分别更新思考状态、记忆 trace chip（分层配色 + spinner）、最终回答、侧栏画像/窗口进度/消息 meta、错误气泡。
 - Markdown 渲染：`renderMarkdown` 先 `escapeHtml`，再解析 fenced code / inline code / bold / headings / 列表 / 表格（生成 DOM 时使用 `textContent` 写入动态文本），不执行模型输出中的原始 HTML，防 XSS。
 - 侧栏：人物画像按 summary + preferences/background/goals/traits/facts/notes 结构化展示；回溯窗口进度条（进度来自 `window_progress/window_size`）；检索面板调用 `/search` 并在返回后平滑滚动到结果（每条结果展示 `记录时间：created_at_text`）；`结束会话并回写 PG` 经 `confirm` 确认后调用 `/end`，展示回写结果并把输入区切换为「已结束」提示；`新建会话` 调用 `POST /api/sessions`（后端自动收尾旧会话）。
+- 后台记忆状态：回复的 `done` 携带 `memory_pending` 与 `memory_async`；若后台仍有任务，输入框立即解锁（`state.sending=false`），消息 meta 显示「记忆归档中…」，前端调用 `waitForMemoryIngestion` 轮询快照直到 `memory_pending=0`，再更新 meta 为「已归档」/「回溯窗口 X/Y」并刷新侧栏；若 `memory_error` 非空则显示「记忆归档失败」与错误 pill。
 - 响应式：`> 960px` 双栏工作台；`<= 960px` 侧栏变为固定抽屉（`#menu-btn` 打开，遮罩 / Esc 关闭）；欢迎页 `<= 720px` 单列布局。
 
 ### 11.6 opencode 网关接入要点

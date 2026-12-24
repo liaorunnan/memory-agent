@@ -203,12 +203,19 @@ def build_session_payload(
     state = manager.get_session(session_id)
     persona = manager.get_session_persona(session_id)
     progress, window = manager.get_recollection_progress(session_id)
+    execution_turn_count = getattr(agent_session, "turn_count", 0)
+    ingestor = getattr(agent, "ingestor", None)
+    pending = ingestor.pending_count(session_id) if ingestor is not None else 0
+    memory_error = ingestor.last_error(session_id) if ingestor is not None else None
     payload: dict[str, Any] = {
         "session_id": session_id,
         "user_id": agent_session.user_id,
-        "turn_count": state.turn_count,
+        # 对话轮次优先体现已回复轮次；后台记忆录入完成后 Redis 中的 turn_count 会追上
+        "turn_count": max(state.turn_count, execution_turn_count),
         "window_progress": progress,
         "window_size": window,
+        "memory_pending": pending,
+        "memory_error": memory_error,
         "core_version": agent_session.start.core_version,
         "persona": persona.model_dump(),
         "persona_markdown": persona.render_markdown(),
@@ -239,7 +246,7 @@ def create_app(
             yield
         finally:
             if close_agent_on_shutdown:
-                agent.manager.close()
+                agent.close()
 
     app = FastAPI(
         title="MemoryAgent",
@@ -331,7 +338,7 @@ def create_app(
             logger.exception("chat_once 失败")
             raise HTTPException(status_code=500, detail=f"对话失败：{exc}") from exc
 
-        turn_event = next((ev for ev in events if ev.get("type") == "turn_recorded"), {})
+        turn_event = next((ev for ev in events if ev.get("type") == "turn_queued"), {})
         tool_events: list[dict[str, Any]] = []
         for ev in events:
             if ev.get("type") not in ("tool_call", "tool_result"):
@@ -344,7 +351,9 @@ def create_app(
             "reply": reply,
             "session": snapshot,
             "turn_index": turn_event.get("turn_index"),
-            "recollection_created": bool(turn_event.get("recollection_ids")),
+            # 记忆录入在后台异步执行：回复先返回，完成状态通过 GET /api/sessions/{id} 查询
+            "recollection_created": None,
+            "memory_async": True,
             "tools": tool_events,
         }
 
@@ -405,12 +414,14 @@ def create_app(
                                 {
                                     **snapshot,
                                     "turn_index": last_turn.get("turn_index"),
-                                    "recollection_created": bool(last_turn.get("recollection_ids")),
+                                    # 后台任务尚未同步完成，回溯是否生成以后续快照为准
+                                    "recollection_created": None,
+                                    "memory_async": True,
                                 },
                             )
                         elif event_type == "__error__":
                             yield _sse("error", {"message": event["message"]})
-                        elif event_type == "turn_recorded":
+                        elif event_type == "turn_queued":
                             last_turn.clear()
                             last_turn.update(event)
                         else:
@@ -566,9 +577,9 @@ def main(argv: list[str] | None = None) -> int:
             access_log=False,
         )
     finally:
-        # 若 uvicorn 未触发 lifespan shutdown（例如启动异常），确保连接关闭
+        # 若 uvicorn 未触发 lifespan shutdown（例如启动异常），确保连接与后台队列关闭
         try:
-            agent.manager.close()
+            agent.close()
         except Exception:  # pragma: no cover
             pass
     return 0

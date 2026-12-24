@@ -102,6 +102,7 @@ def test_agent_system_message_injects_runtime_current_time(stack: SimpleNamespac
     agent = MemoryAgent(stack.manager, llm)
     session = agent.start_session("time_user")
     agent.chat(session, "我下周去打羽毛球")
+    agent.wait_for_memory(session.session_id, timeout=5)
 
     system_prompt = llm.calls[0]["messages"][0]["content"]
     assert "## 当前时间" in system_prompt

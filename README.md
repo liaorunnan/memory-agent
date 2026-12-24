@@ -22,8 +22,10 @@ flowchart TD
     A <-->|function calling| T[MemoryToolbox 工具集]
     T --> W
     T --> V[(Milvus<br/>recollection_memory<br/>archive_memory)]
-    A -->|每轮自动归档 user + assistant| V
-    A -->|缓冲满 5 轮: 上一轮总结 + 最近 5 轮| S[LLM 总结] --> V
+    A -->|回复后提交后台记忆任务| Q[BackgroundIngestor<br/>按会话串行后台队列]
+    Q -->|归档 user + assistant| V
+    Q -->|更新轮次缓冲 / 满 5 轮总结| W
+    Q -->|缓冲满 5 轮: 上一轮总结 + 最近 5 轮| S[LLM 总结] --> V
     P[(PostgreSQL core_memory)] -->|会话开始: 载入| W
     W -->|会话结束: 有变更则回写| P
 ```
@@ -45,7 +47,6 @@ flowchart TD
 每轮对话的 user / assistant 消息分别作为独立记录写入 Milvus 并各自向量化；记录 ID 固定为 `{session_id}:{turn_index:04d}:{role}`，使用 upsert 写入，网络重试或同轮重放不会产生重复数据。单条消息超过 12000 字符会截断并记录日志（Milvus 单行/字段限制保护）。
 
 ### 时间锚定：相对时间如何不失真？
-
 「我下周去打羽毛球」中的「下周」会随日期推移失效，本项目在三层记忆上都做了时间锚定（时区由 `MEMORY_TIMEZONE` 配置，默认 `Asia/Shanghai`）：
 
 - **当前时间注入**：每次重建 system prompt 都会注入当前本地时间与星期（如 `现在时间：2026-12-24 09:32:53 +08:00（周四）`），模型以它为基准理解当轮消息中的「今天 / 明天 / 下周」。
@@ -53,6 +54,15 @@ flowchart TD
 - **回溯总结改写**：总结输入为每轮标注说话时间（`### 第 1 轮（说话时间：2026-12-24 ...）`）；总结提示词要求把原文/上一轮总结里的相对时间换算为绝对日期或明确日期范围，已有的绝对日期保持不变。
 - **归档保留原话 + 可读时间**：归档记忆不改写用户原话（保证可精确引用），但每条记录带 Unix 秒时间戳；`recollection_search` / `archive_search` 工具结果与 `/search` 接口都返回人类可读的 `created_at_text`（含时区与星期）和 `time_note`。模型解读旧原话/旧总结中的相对时间时，必须以**该条记录自己的 `created_at_text`** 换算，不能按当前时间理解。
 - **实测**：2026-11-19 存入「我下周去爬黄山」（总结只写「下周」），2026-12-24 提问时模型按记录时间答出 `2026-11-23 至 2026-11-29`；当天说的「下周去打羽毛球」在画像与总结中改写为 `2026-12-28 至 2027-01-03`。
+
+### 后台记忆录入：为什么不阻塞主流程？
+
+- `MemoryAgent.chat()` 只负责对话生成并立即返回；回复完成后只同步写入进程内 `session.history` 并分配本轮 `turn_index`，随后把归档、轮次缓冲与满窗口总结通过 `BackgroundIngestor.submit()` 提交后台队列。
+- 队列按 `session_id` 严格串行（同一会话按提交顺序逐轮落盘，保证 turn_index / 回溯窗口 / 上一轮总结顺序），不同会话由线程池并行；`MemoryManager.record_turn` 支持显式 `turn_index` / `created_at`，并在按会话加锁的保护下更新 `SessionState.turn_count`，避免覆盖主流程并发写入的 `persona_dirty`。
+- 后台任务失败只记录日志并写入会话快照 `memory_error`，**不会**回传给主对话流程；`end_session` 会先等待该会话后台队列排空，再回写 PG、做剩余轮次收尾总结并清理 Redis；`agent.close()` 排空队列并关闭线程池。
+- Web 层：`/chat/stream` 在 `final` / `done` 后立即关闭；`done` / 非流式响应带 `memory_async: true`、`recollection_created: null`，快照带 `memory_pending`（排队/运行中的后台任务数）与 `memory_error`。前端**立即解锁输入框**，本轮 meta 先显示「记忆归档中…」，随后轮询 `GET /api/sessions/{id}` 直到 `memory_pending` 归零，自动更新为「已归档 · 回溯窗口 X/Y」并刷新侧栏画像/进度；失败则显示「记忆归档失败」。
+- 实测（真实 opencode）：第 5 轮回复 **5.01s** 先返回，后台回溯总结在回复后 **15.88s** 完成（主流程不再等总结）；在此期间浏览器已成功发送第 6 条消息；结束时等待后台完成耗时 6.36s；最终归档 12 条（6 轮）、回溯 2 条（第 5 轮 + 收尾）完整无丢失。
+- 注意：归档/回溯检索是最终一致的——回复后到后台入库完成的极短窗口内，检索可能暂时看不到本轮记录（本轮及最近对话仍在会话上下文，可正常回答）；`end_session` 会等待后台任务完成后再收尾。
 
 ## 统一封装：MemoryManager
 
@@ -94,8 +104,8 @@ Agent 携带 7 个 function calling 工具，在对话中自动读写记忆：
 主要功能：
 
 - **身份入口**：输入 `user_id` 开始会话；已有活跃会话可一键「新建会话」（后端自动收尾旧会话并回写人物画像）。
-- **流式对话**：`POST /api/sessions/{id}/chat/stream`（SSE）实时推送记忆工具活动与最终回答，前端渲染 Markdown（含表格、代码块、列表，全部先转义防 XSS）。
-- **记忆活动可视化**：气泡内按三层配色展示 `tool_start` / `tool_end` 记忆操作（如「更新人物画像 · 已写入 Redis 工作副本」「检索归档记忆 · 命中 3 条」），回答下方显示轮次、归档、回溯窗口进度与画像变化标签。
+- **流式对话**：`POST /api/sessions/{id}/chat/stream`（SSE）实时推送记忆工具活动与最终回答，前端渲染 Markdown（含表格、代码块、列表，全部先转义防 XSS）；回复完成后立即解锁输入框，记忆录入在后台异步完成。
+- **记忆活动可视化**：气泡内按三层配色展示 `tool_start` / `tool_end` 记忆操作（如「更新人物画像 · 已写入 Redis 工作副本」「检索归档记忆 · 命中 3 条」），回答下方显示轮次、归档状态（后台「记忆归档中…」→「已归档」）、回溯窗口进度与画像变化标签，后台完成后自动轮询刷新。
 - **侧栏记忆面板**：实时人物画像（Redis 工作副本）、对话轮次、回溯窗口进度条（如 2/5）、按层检索 Milvus（回溯摘要 / 归档原话，展示相似度、轮次、记录时间与来源）、结束会话并回写 PG。
 - **会话恢复**：刷新页面自动用 `session_id` 拉取快照恢复历史消息、画像与窗口进度（服务进程重启后活跃会话丢失，持久记忆仍在 PG/Redis/Milvus 中，可重新开始会话）。
 - **响应式**：桌面双栏布局，窄屏自动切换为可滑出的侧栏抽屉。
@@ -118,16 +128,16 @@ memory-agent-web
 | `GET /` | — | 前端页面 |
 | `GET /api/health` | — | 服务状态、provider、模型名、向量维度、回溯窗口大小 |
 | `POST /api/sessions` | `{"user_id": "alice"}` | 开始会话：PG→Redis 载入画像；同用户已有活跃会话会先自动结束（回写 PG）；返回会话快照 |
-| `GET /api/sessions/{id}` | — | 当前会话快照：画像、轮次、窗口进度、历史消息（刷新恢复用） |
-| `POST /api/sessions/{id}/chat` | `{"message": "..."}` | 非流式对话，返回 `reply`、`session`、`turn_index`、`recollection_created`、`tools` |
-| `POST /api/sessions/{id}/chat/stream` | `{"message": "..."}` | SSE 流式对话（事件见下表） |
-| `POST /api/sessions/{id}/search` | `{"layer": "recollection"\|"archive", "query": "...", "top_k": 5}` | 检索当前用户的回溯摘要或归档原话 |
-| `POST /api/sessions/{id}/end` | — | 结束会话：Redis 画像回写 PG、剩余轮次收尾总结、清理 Redis 工作区 |
+| `GET /api/sessions/{id}` | — | 当前会话快照：画像、轮次（含已回复轮次）、窗口进度、`memory_pending`（后台任务数）、`memory_error`、历史消息（刷新与轮询用） |
+| `POST /api/sessions/{id}/chat` | `{"message": "..."}` | 非流式对话：立即返回 `reply`、`session`、`turn_index`、`memory_async: true`、`recollection_created: null`、`tools`；记忆录入后台进行 |
+| `POST /api/sessions/{id}/chat/stream` | `{"message": "..."}` | SSE 流式对话（事件见下表）；回复后立即结束，后台状态由快照轮询 |
+| `POST /api/sessions/{id}/search` | `{"layer": "recollection"\|"archive", "query": "...", "top_k": 5}` | 检索当前用户的回溯摘要或归档原话（展示记录时间） |
+| `POST /api/sessions/{id}/end` | — | 结束会话：先等待后台记忆队列完成，再回写 PG、收尾总结剩余轮次、清理 Redis 工作区 |
 | `GET /api/docs` | — | Swagger UI |
 
-SSE 事件顺序：`status`（思考中）→ 若干 `tool_start` / `tool_end`（记忆工具开始/结束）→ `final`（最终回答）→ `done`（会话快照 + `turn_index` + `recollection_created`）；出错时发送 `error` 且本轮不归档。
+SSE 事件顺序：`status`（思考中）→ 若干 `tool_start` / `tool_end`（记忆工具开始/结束）→ `final`（最终回答）→ `done`（会话快照 + `turn_index` + `memory_async: true` + `recollection_created: null` + `memory_pending`）；出错时发送 `error` 且本轮不提交记忆任务。回复后后台记忆录入（归档 / 回溯总结）继续执行，可通过 `GET /api/sessions/{id}` 的 `memory_pending` 观察完成状态。
 
-> 同一会话并发请求会返回 `409`；单个用户同时只保留一个活跃会话。`MemoryAgent.chat(session, message, observer=...)` 的 observer 事件会被服务端翻译为上述 SSE 事件。
+> 同一会话并发请求会返回 `409`；单个用户同时只保留一个活跃会话。`MemoryAgent.chat(session, message, observer=...)` 的 observer 事件会被服务端翻译为上述 SSE 事件（含 `turn_queued`）。
 
 ## 快速开始
 
@@ -271,21 +281,21 @@ memory-agent --user-id alice
 # 或：python -m memory_agent.cli --user-id alice
 ```
 
-CLI 命令：`/persona` 查看当前 Redis 人物画像工作副本，`/help` 查看帮助，`/exit` 结束会话（回写核心记忆、收尾总结剩余轮次、清理 Redis 工作区）。最小程序化示例见 `examples/quickstart.py`。
+CLI 命令：`/persona` 查看当前 Redis 人物画像工作副本，`/help` 查看帮助，`/exit` 结束会话（先等待后台记忆录入完成，再回写核心记忆、收尾总结剩余轮次、清理 Redis 工作区）。最小程序化示例见 `examples/quickstart.py`；程序化场景可调用 `agent.wait_for_memory(session_id)` 显式等待后台记忆录入完成。
 
 ## 测试
 
 ```bash
-# 单元 / 接口测试（内存假实现，不依赖外部服务）：40 passed, 1 skipped
+# 单元 / 接口测试（内存假实现，不依赖外部服务）：45 passed, 1 skipped
 pytest
 
-# 真实 PostgreSQL / Redis / Milvus 集成测试（需先 docker compose up -d --wait）：共 41 passed
+# 真实 PostgreSQL / Redis / Milvus 集成测试（需先 docker compose up -d --wait）：共 46 passed
 MEMORY_AGENT_RUN_INTEGRATION=1 pytest -q
 ```
 
-- 单元测试覆盖：人物画像补丁语义与渲染、会话生命周期与 PG 回写、每 5 轮回溯总结与跨窗口续写、剩余轮次收尾总结、Milvus 缓存失效兜底、三层 CRUD 与跨用户隔离、工具调用与错误回填、Agent 工具循环 / 工具轮数上限 / observer 事件、Web API（会话创建/恢复/自动收尾、SSE 事件顺序与内容、非流式对话、记忆检索、错误事件与会话可继续性）、时间锚定（当前时间注入提示词、总结 prompt 携带每轮时间与绝对日期规则、工具/检索接口返回 `created_at_text`）。
+- 单元测试覆盖：人物画像补丁语义与渲染、会话生命周期与 PG 回写、每 5 轮回溯总结与跨窗口续写、剩余轮次收尾总结、Milvus 缓存失效兜底、三层 CRUD 与跨用户隔离、工具调用与错误回填、Agent 工具循环 / 工具轮数上限 / observer 事件、Web API（会话创建/恢复/自动收尾、SSE 事件顺序与内容、非流式对话、记忆检索、错误事件与会话可继续性）、时间锚定（当前时间注入提示词、总结 prompt 携带每轮时间与绝对日期规则、工具/检索接口返回 `created_at_text`）、后台录入（聊天先返回不阻塞、后台失败隔离、同会话顺序与 5 轮总结、结束会话等待 flush、画像 dirty 不被后台 turn_count 覆盖）。
 - 集成测试覆盖：真实 PG 建表/创建/回写；真实 Redis 工作副本、缓冲与清理；真实 Milvus 两个 collection 的建表、维度校验、upsert、标量过滤检索、最新回溯兜底、删除。
-- 真实 opencode 网关联调（`deepseek-v4.1-flash` 工具调用 + `qwen3-embedding-8b` 1024 维）、时间锚定实测（相对时间改写 + 旧记录按记录时间换算）与前端浏览器自动化验证结果记录在 `records/20261224-前端对话框与opencode接入.md`、`records/20261224-记忆时间锚定与相对时间改写.md`。
+- 真实 opencode 网关联调（`deepseek-v4.1-flash` 工具调用 + `qwen3-embedding-8b` 1024 维）、时间锚定实测（相对时间改写 + 旧记录按记录时间换算）、后台录入实测（回复 5.01s 先返回、后台总结 15.88s 后完成、期间可继续发消息）与前端浏览器自动化验证结果记录在 `records/20261224-前端对话框与opencode接入.md`、`records/20261224-记忆时间锚定与相对时间改写.md`、`records/20261224-记忆后台异步录入.md`。
 
 ## 目录结构
 
@@ -315,6 +325,7 @@ memory-agent/
 │   ├── embeddings.py          # OpenAI 兼容 embeddings
 │   ├── summarizer.py          # LLMSummarizer
 │   ├── memory_manager.py      # 三层记忆统一 CRUD + 会话生命周期
+│   ├── ingestion.py           # BackgroundIngestor：按会话串行后台记忆录入队列
 │   ├── tools.py               # 工具 schema 与 MemoryToolbox
 │   ├── agent.py               # MemoryAgent 对话循环 + observer 事件
 │   ├── server.py              # FastAPI Web 服务：REST + SSE + 静态前端
@@ -339,6 +350,7 @@ memory-agent/
 - **LLM 调用失败**：工具轮数超过 `AGENT_MAX_TOOL_ROUNDS` 或 LLM 返回空回复会抛 `AgentLoopError`，本轮不会归档；Web 端通过 SSE `error` 事件展示错误，会话仍可继续下一条消息。
 - **归档新增由系统自动完成**：为避免 Agent 重复写或篡改原话，工具集没有暴露 `archive_append` / `archive_update`；如确需人工修正，可调用 `MemoryManager.update_archive` / `append_archive`。
 - **时间锚定是提示词级改写，不是存储层强制归一化**：核心记忆条目本身不带逐条时间戳，历史旧画像/旧总结也不会被批量重写；模型写入新时间安排时输出绝对日期，旧记录则靠每条记录的 `created_at_text` 在检索时换算。归档保留原话不改写。若要 100% 确定性归一化，可在写入侧增加专用日期解析器/规则层。
+- **记忆录入是最终一致的**：回复先返回，归档/回溯总结由后台线程池完成（单会话严格串行，默认 `max_workers=4`）。后台失败不重试，仅记录日志并通过快照 `memory_error` 暴露；归档/回溯检索在后台完成前可能暂缺本轮数据（会话上下文仍保留最近 50 轮）；`end_session` / `agent.close()` 会等待后台队列完成，避免丢失未落盘记忆。
 
 ## 档案与安全
 
