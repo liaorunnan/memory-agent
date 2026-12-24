@@ -171,6 +171,11 @@ def _translate_agent_event(event: dict[str, Any]) -> tuple[str, dict[str, Any]] 
             "summary": summary,
             "detail": _tool_detail(name, event.get("arguments")),
         }
+    if event_type == "delta":
+        content = event.get("content")
+        if content:
+            return "delta", {"content": str(content)}
+        return None
     return None
 
 

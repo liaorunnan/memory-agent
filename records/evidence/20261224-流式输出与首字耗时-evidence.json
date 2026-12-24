@@ -1,0 +1,391 @@
+{
+  "date": "2026-12-24",
+  "started_at": "2026-12-24T10:08:03+08:00",
+  "base_url": "http://127.0.0.1:8000",
+  "provider": "opencode",
+  "model": "deepseek-v4.1-flash",
+  "embedding_model": "qwen3-embedding-8b",
+  "user_api": "stream_perf_100803",
+  "user_ui": "stream_ui_100803",
+  "steps": [
+    {
+      "name": "长回答1-杭州：delta 流式事件先于 final 到达，拼接等于最终回答；后台归档随后完成",
+      "ok": true,
+      "detail": "{\"first_delta_seconds\": 4.305, \"final_seconds\": 6.179, \"stream_tail_seconds\": 1.874, \"delta_count\": 28, \"final_length\": 383, \"memory_done_after_stream_seconds\": 2.443}"
+    },
+    {
+      "name": "长回答2-成都：delta 流式事件先于 final 到达，拼接等于最终回答；后台归档随后完成",
+      "ok": true,
+      "detail": "{\"first_delta_seconds\": 1.578, \"final_seconds\": 4.303, \"stream_tail_seconds\": 2.725, \"delta_count\": 32, \"final_length\": 430, \"memory_done_after_stream_seconds\": 1.832}"
+    },
+    {
+      "name": "长回答3-苏州：delta 流式事件先于 final 到达，拼接等于最终回答；后台归档随后完成",
+      "ok": true,
+      "detail": "{\"first_delta_seconds\": 2.48, \"final_seconds\": 5.601, \"stream_tail_seconds\": 3.121, \"delta_count\": 34, \"final_length\": 445, \"memory_done_after_stream_seconds\": 2.444}"
+    },
+    {
+      "name": "工具轮：先调用记忆工具更新画像，工具结束后最终回答仍以 delta 流式返回",
+      "ok": true,
+      "detail": "{\"first_delta_seconds\": 4.668, \"final_seconds\": 4.696, \"tool_start_seconds\": 2.945, \"tool_end_seconds\": 2.947, \"first_delta_after_tool_end_seconds\": 1.721, \"delta_count\": 1}"
+    },
+    {
+      "name": "第 5 轮：回复流式先完成（done 时后台 pending>=1），后台总结随后完成且窗口清零",
+      "ok": true,
+      "detail": "{\"first_delta_seconds\": 1.695, \"final_seconds\": 4.33, \"pending_at_done\": 1, \"background_done_after_stream\": 10.793, \"window_after\": 0, \"recollection_count\": 1}"
+    },
+    {
+      "name": "浏览器：首字文本在请求后早期出现并流式增长（首字 < 完成，流式截图时文本尚未完成）",
+      "ok": true,
+      "detail": "{\"ttft_ms\": 2333.1, \"final_ms\": 6127.9, \"partial_len\": 69, \"final_len\": 494}"
+    },
+    {
+      "name": "浏览器：完成后显示已归档并刷新侧栏，输入框可用、无 console/page 报错",
+      "ok": true,
+      "detail": "{\"archived_ms\": 9049.4, \"meta\": \"第 1 轮 | 已归档 | 回溯窗口 1/5\", \"console\": [], \"page\": []}"
+    },
+    {
+      "name": "浏览器：结束会话正常",
+      "ok": true,
+      "detail": "{\"bar\": \"会话已结束，人物画像已处理，Redis 工作区已清理 | 开始新会话\", \"notice\": \"会话已结束：共 1 轮 · 核心记忆无变更，未回写 PostgreSQL · 已生成收尾回溯记忆\"}"
+    },
+    {
+      "name": "清理：测试用户 PG / Redis / Milvus 数据清理并校验为 0",
+      "ok": true,
+      "detail": "{\"users\": [\"stream_perf_100803\", \"stream_ui_100803\"], \"pg\": {\"stream_perf_100803\": 1, \"stream_ui_100803\": 1}, \"redis\": {\"stream_perf_100803\": [\"memory:summary:latest:stream_perf_100803\"], \"stream_ui_100803\": [\"memory:summary:latest:stream_ui_100803\"]}, \"milvus\": {\"stream_perf_100803\": {\"recollection_memory\": {\"before\": 1, \"after\": 0}, \"archive_memory\": {\"before\": 10, \"after\": 0}}, \"stream_ui_100803\": {\"recollection_memory\": {\"before\": 1, \"after\": 0}, \"archive_memory\": {\"before\": 2, \"after\": 0}}}, \"post_check\": {\"pg_remaining\": {\"stream_perf_100803\": 0, \"stream_ui_100803\": 0}, \"redis_stream_perf_100803\": 0, \"redis_stream_ui_100803\": 0}}"
+    }
+  ],
+  "api_samples": [
+    {
+      "label": "长回答1-杭州",
+      "message": "请用约 350 字分点介绍杭州，语言简洁。",
+      "first_delta_seconds": 4.305,
+      "final_seconds": 6.179,
+      "done_seconds": 6.179,
+      "stream_end_seconds": 6.179,
+      "stream_tail_seconds": 1.874,
+      "delta_count": 28,
+      "deltas_join_equals_final": true,
+      "final_length": 383,
+      "reply_preview": "**杭州简介**\n\n- **区位气候**：浙江省省会，地处长江三角洲南翼、钱塘江下游，东临杭州湾；亚热带季风气候，四季分明，春秋两季最适合游览。\n- **历史底蕴**：建城 2200 余年，曾是吴越国与南宋的都城，素有“上有天堂，下有苏杭”的说法。\n- **世界遗产**：西湖文化景观、京杭大运河（杭州段）、良渚古城遗址均列入世界遗产；良渚是中华五千年文明的重",
+      "tools": [],
+      "done": {
+        "turn_index": 1,
+        "turn_count": 1,
+        "window_progress": 0,
+        "memory_pending": 1,
+        "memory_async": true,
+        "recollection_created": null
+      },
+      "memory_done_after_stream_seconds": 2.443,
+      "snapshot_after_memory": {
+        "turn_count": 1,
+        "window_progress": 1,
+        "memory_pending": 0
+      }
+    },
+    {
+      "label": "长回答2-成都",
+      "message": "请用约 350 字分点介绍成都，语言简洁。",
+      "first_delta_seconds": 1.578,
+      "final_seconds": 4.303,
+      "done_seconds": 4.303,
+      "stream_end_seconds": 4.303,
+      "stream_tail_seconds": 2.725,
+      "delta_count": 32,
+      "deltas_join_equals_final": true,
+      "final_length": 430,
+      "reply_preview": "**成都简介**\n\n- **位置气候**：四川省省会，位于成都平原腹地，又称“蓉城”“锦城”；属亚热带季风气候，湿润多雾，四季分明。\n- **历史地位**：建城 2300 余年，城址未变，曾为古蜀国都；三国时期蜀汉在此建都，金沙遗址、武侯祠、杜甫草堂见证其历史。\n- **世界遗产**：都江堰—青城山（水利工程与道教名山）、四川大熊猫栖息地（成都市的大熊猫繁育",
+      "tools": [],
+      "done": {
+        "turn_index": 2,
+        "turn_count": 2,
+        "window_progress": 1,
+        "memory_pending": 1,
+        "memory_async": true,
+        "recollection_created": null
+      },
+      "memory_done_after_stream_seconds": 1.832,
+      "snapshot_after_memory": {
+        "turn_count": 2,
+        "window_progress": 2,
+        "memory_pending": 0
+      }
+    },
+    {
+      "label": "长回答3-苏州",
+      "message": "请用约 350 字分点介绍苏州，语言简洁。",
+      "first_delta_seconds": 2.48,
+      "final_seconds": 5.601,
+      "done_seconds": 5.601,
+      "stream_end_seconds": 5.601,
+      "stream_tail_seconds": 3.121,
+      "delta_count": 34,
+      "deltas_join_equals_final": true,
+      "final_length": 445,
+      "reply_preview": "**苏州简介**\n\n- **位置气候**：江苏省辖地级市，地处长江三角洲中部、太湖东岸，东邻上海；亚热带季风气候，温和湿润，四季分明。\n- **历史底蕴**：建城 2500 余年，城址基本未变，春秋时为吴国都城，别称“姑苏”“平江”；历史上是江南经济文化重镇。\n- **园林之城**：拙政园、留园、网师园等古典园林列入《世界遗产名录》，“小桥流水人家”的江南风",
+      "tools": [],
+      "done": {
+        "turn_index": 3,
+        "turn_count": 3,
+        "window_progress": 2,
+        "memory_pending": 1,
+        "memory_async": true,
+        "recollection_created": null
+      },
+      "memory_done_after_stream_seconds": 2.444,
+      "snapshot_after_memory": {
+        "turn_count": 3,
+        "window_progress": 3,
+        "memory_pending": 0
+      }
+    },
+    {
+      "label": "工具轮-更新画像",
+      "message": "你好，我叫顾北，在广州做测试开发，请更新我的画像，然后只回复：已记住。",
+      "first_delta_seconds": 4.668,
+      "final_seconds": 4.696,
+      "done_seconds": 4.696,
+      "stream_end_seconds": 4.696,
+      "stream_tail_seconds": 0.028,
+      "delta_count": 1,
+      "deltas_join_equals_final": true,
+      "final_length": 4,
+      "reply_preview": "已记住。",
+      "tools": [
+        {
+          "t": 2.945,
+          "event": "tool_start",
+          "name": "core_memory_update",
+          "label": "更新人物画像",
+          "layer": "core",
+          "detail": "摘要：顾北，在广州从事测试开发工作。"
+        },
+        {
+          "t": 2.947,
+          "event": "tool_end",
+          "name": "core_memory_update",
+          "label": "更新人物画像",
+          "layer": "core",
+          "ok": true,
+          "summary": "已写入 Redis 工作副本",
+          "detail": "摘要：顾北，在广州从事测试开发工作。"
+        }
+      ],
+      "done": {
+        "turn_index": 4,
+        "turn_count": 4,
+        "window_progress": 3,
+        "memory_pending": 1,
+        "memory_async": true,
+        "recollection_created": null
+      },
+      "memory_done_after_stream_seconds": 2.038,
+      "snapshot_after_memory": {
+        "turn_count": 4,
+        "window_progress": 4,
+        "memory_pending": 0
+      },
+      "tool_start_seconds": 2.945,
+      "tool_end_seconds": 2.947,
+      "first_delta_after_tool_end_seconds": 1.721
+    },
+    {
+      "label": "第5轮-触发后台总结",
+      "message": "请用约 300 字总结一下今天我们聊过的几个城市特点，分点说明。",
+      "first_delta_seconds": 1.695,
+      "final_seconds": 4.33,
+      "done_seconds": 4.33,
+      "stream_end_seconds": 4.33,
+      "stream_tail_seconds": 2.635,
+      "delta_count": 31,
+      "deltas_join_equals_final": true,
+      "final_length": 400,
+      "reply_preview": "**今日闲聊城市小结**\n\n- **杭州**：浙江省会，位于长三角南翼；西湖、大运河、良渚古城，以及钱塘江大潮、龙井茶、越剧，都属于这里的人文标志；数字经济和“电商之都”是它的现代名片，如画、诗意、繁华并存。\n- **成都**：四川省会，位于成都平原。“天府之国”以慢生活闻名：茶馆、川剧、麻将、大熊猫；同时又是美食之都，火锅、小吃丰富；西部中心城市的古今交融",
+      "tools": [],
+      "done": {
+        "turn_index": 5,
+        "turn_count": 5,
+        "window_progress": 4,
+        "memory_pending": 1,
+        "memory_async": true,
+        "recollection_created": null
+      },
+      "snapshot_at_done": {
+        "turn_count": 5,
+        "window_progress": 4,
+        "memory_pending": 1
+      },
+      "memory_done_after_stream_seconds": 10.793,
+      "snapshot_after_memory": {
+        "turn_count": 5,
+        "window_progress": 0,
+        "memory_pending": 0
+      }
+    }
+  ],
+  "api_session": {
+    "session_id": "3127f52b6508450680a6648a7e6dba6d",
+    "created": {
+      "session_id": "3127f52b6508450680a6648a7e6dba6d",
+      "user_id": "stream_perf_100803",
+      "turn_count": 0,
+      "window_progress": 0,
+      "window_size": 5,
+      "memory_pending": 0,
+      "memory_error": null,
+      "core_version": 1,
+      "persona": {
+        "summary": "",
+        "traits": [],
+        "preferences": [],
+        "background": [],
+        "goals": [],
+        "facts": [],
+        "notes": []
+      },
+      "persona_markdown": "### 画像摘要\n（暂无摘要）\n### 性格与沟通风格\n- （暂无记录）\n### 偏好\n- （暂无记录）\n### 背景与经历\n- （暂无记录）\n### 目标\n- （暂无记录）\n### 其他稳定事实\n- （暂无记录）\n### 备注\n- （暂无记录）",
+      "ended": false,
+      "messages": []
+    }
+  },
+  "turn5_background": {
+    "label": "第5轮-触发后台总结",
+    "message": "请用约 300 字总结一下今天我们聊过的几个城市特点，分点说明。",
+    "first_delta_seconds": 1.695,
+    "final_seconds": 4.33,
+    "done_seconds": 4.33,
+    "stream_end_seconds": 4.33,
+    "stream_tail_seconds": 2.635,
+    "delta_count": 31,
+    "deltas_join_equals_final": true,
+    "final_length": 400,
+    "reply_preview": "**今日闲聊城市小结**\n\n- **杭州**：浙江省会，位于长三角南翼；西湖、大运河、良渚古城，以及钱塘江大潮、龙井茶、越剧，都属于这里的人文标志；数字经济和“电商之都”是它的现代名片，如画、诗意、繁华并存。\n- **成都**：四川省会，位于成都平原。“天府之国”以慢生活闻名：茶馆、川剧、麻将、大熊猫；同时又是美食之都，火锅、小吃丰富；西部中心城市的古今交融",
+    "tools": [],
+    "done": {
+      "turn_index": 5,
+      "turn_count": 5,
+      "window_progress": 4,
+      "memory_pending": 1,
+      "memory_async": true,
+      "recollection_created": null
+    },
+    "snapshot_at_done": {
+      "turn_count": 5,
+      "window_progress": 4,
+      "memory_pending": 1
+    },
+    "memory_done_after_stream_seconds": 10.793,
+    "snapshot_after_memory": {
+      "turn_count": 5,
+      "window_progress": 0,
+      "memory_pending": 0
+    }
+  },
+  "turn5_recollection_count": 1,
+  "summary": {
+    "long_answer_samples": 3,
+    "first_delta_avg_seconds": 2.788,
+    "final_avg_seconds": 5.361,
+    "stream_tail_avg_seconds": 2.573,
+    "long_answer_chars_avg": 419.3,
+    "delta_events_avg": 31.3,
+    "tool_turn": {
+      "tool_start_seconds": 2.945,
+      "tool_end_seconds": 2.947,
+      "first_delta_seconds": 4.668,
+      "first_delta_after_tool_end_seconds": 1.721,
+      "final_seconds": 4.696
+    },
+    "turn5_with_background_summary": {
+      "first_delta_seconds": 1.695,
+      "final_seconds": 4.33,
+      "pending_at_done": 1,
+      "background_done_after_stream_seconds": 10.793
+    }
+  },
+  "api_end": {
+    "session_id": "3127f52b6508450680a6648a7e6dba6d",
+    "user_id": "stream_perf_100803",
+    "turns": 5,
+    "persona_flushed": true,
+    "core_version": 2,
+    "final_recollection_id": null,
+    "seconds": 0.004
+  },
+  "ui": {
+    "console_errors": [],
+    "page_errors": [],
+    "session_id": "fc543bb4e5f049f3816cb14970e310c2",
+    "marks": {
+      "press": 1139.2999999523163,
+      "first": 3472.399999976158,
+      "final": 7267.199999988079,
+      "archived": 10188.699999988079,
+      "firstLen": 4,
+      "finalLen": 494,
+      "partialSnap": null,
+      "archivedMeta": "第 1 轮 | 已归档 | 回溯窗口 1/5"
+    },
+    "ttft_ms": 2333.1,
+    "final_ms": 6127.9,
+    "archived_ms": 9049.4,
+    "partial_len_at_streaming_screenshot": 69,
+    "stream_cursor_visible_at_screenshot": true,
+    "final_text_len": 494,
+    "final_meta": "第 1 轮 | 已归档 | 回溯窗口 1/5",
+    "composer_enabled_after_archived": true,
+    "first_len_in_markdown": 4,
+    "ended_bar": "会话已结束，人物画像已处理，Redis 工作区已清理 | 开始新会话",
+    "system_notice": "会话已结束：共 1 轮 · 核心记忆无变更，未回写 PostgreSQL · 已生成收尾回溯记忆"
+  },
+  "cleanup": {
+    "users": [
+      "stream_perf_100803",
+      "stream_ui_100803"
+    ],
+    "pg": {
+      "stream_perf_100803": 1,
+      "stream_ui_100803": 1
+    },
+    "redis": {
+      "stream_perf_100803": [
+        "memory:summary:latest:stream_perf_100803"
+      ],
+      "stream_ui_100803": [
+        "memory:summary:latest:stream_ui_100803"
+      ]
+    },
+    "milvus": {
+      "stream_perf_100803": {
+        "recollection_memory": {
+          "before": 1,
+          "after": 0
+        },
+        "archive_memory": {
+          "before": 10,
+          "after": 0
+        }
+      },
+      "stream_ui_100803": {
+        "recollection_memory": {
+          "before": 1,
+          "after": 0
+        },
+        "archive_memory": {
+          "before": 2,
+          "after": 0
+        }
+      }
+    },
+    "post_check": {
+      "pg_remaining": {
+        "stream_perf_100803": 0,
+        "stream_ui_100803": 0
+      },
+      "redis_stream_perf_100803": 0,
+      "redis_stream_ui_100803": 0
+    }
+  },
+  "finished_at": "2026-12-24T10:09:09+08:00",
+  "passed": true
+}

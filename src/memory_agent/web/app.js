@@ -565,18 +565,22 @@
       }
     }
     if (msg.pending) {
-      const thinking = document.createElement("div");
-      thinking.className = "thinking-line";
       if (!msg.content) {
+        const thinking = document.createElement("div");
+        thinking.className = "thinking-line";
         const dots = document.createElement("span");
         dots.className = "thinking-dots";
         dots.innerHTML = "<span></span><span></span><span></span>";
         thinking.appendChild(dots);
+        const label = document.createElement("span");
+        label.textContent = msg.status || "正在思考…";
+        thinking.appendChild(label);
+        bubble.appendChild(thinking);
+      } else {
+        const cursor = document.createElement("span");
+        cursor.className = "stream-cursor";
+        bubble.appendChild(cursor);
       }
-      const label = document.createElement("span");
-      label.textContent = msg.status || "正在思考…";
-      thinking.appendChild(label);
-      bubble.appendChild(thinking);
     }
     body.appendChild(bubble);
     if (msg.meta) body.appendChild(buildMetaEl(msg.meta));
@@ -603,8 +607,39 @@
       renderMessages();
       return;
     }
-    old.replaceWith(buildMessageEl(msg));
+    const fresh = buildMessageEl(msg);
+    // 已存在消息的更新不重播入场动画，避免流式/状态更新时闪烁
+    fresh.style.animation = "none";
+    old.replaceWith(fresh);
     if (scroll) scrollToBottom();
+  }
+
+  // 流式增量渲染：原地更新 markdown 与光标，不重建整条消息（避免入场动画重播与 DOM 抖动）
+  function updateStreamingMessage(msg) {
+    const row = document.querySelector(`[data-msg-id="${msg.id}"]`);
+    if (!row) {
+      updateMessageEl(msg);
+      return;
+    }
+    const bubble = row.querySelector(".assistant-bubble");
+    if (!bubble) {
+      updateMessageEl(msg);
+      return;
+    }
+    bubble.querySelector(".thinking-line")?.remove();
+    let markdown = bubble.querySelector(".markdown");
+    if (!markdown) {
+      markdown = document.createElement("div");
+      markdown.className = "markdown";
+      bubble.appendChild(markdown);
+    }
+    markdown.innerHTML = renderMarkdown(msg.content || "");
+    if (!bubble.querySelector(".stream-cursor")) {
+      const cursor = document.createElement("span");
+      cursor.className = "stream-cursor";
+      bubble.appendChild(cursor);
+    }
+    scrollToBottom();
   }
 
   function renderPersona(prevPersonaJson = null) {
@@ -756,8 +791,15 @@
         updateMessageEl(msg);
         break;
       }
+      case "delta":
+        if (data.content) {
+          msg.content = (msg.content || "") + data.content;
+          msg.status = null;
+          updateStreamingMessage(msg);
+        }
+        break;
       case "final":
-        msg.content = data.content || "";
+        msg.content = data.content || msg.content || "";
         msg.pending = false;
         msg.status = null;
         updateMessageEl(msg);
@@ -881,6 +923,9 @@
         if (!assistantMsg.content) {
           assistantMsg.error = true;
           assistantMsg.content = "连接中断，未收到完整回复。请重试。";
+        } else {
+          assistantMsg.error = true;
+          assistantMsg.content += "\n\n（连接中断，回复可能不完整）";
         }
         updateMessageEl(assistantMsg);
       }

@@ -15,7 +15,7 @@
 | `LLMSummarizer` | `summarizer.py` | 把「上一轮总结 + 最近 N 轮带说话时间的对话」压缩为回溯摘要（相对日期改写为绝对日期） |
 | 时间工具 | `time_utils.py` | 时区解析（默认 `Asia/Shanghai`）、Unix 秒转 `created_at_text`、当前时间字符串（`format_now` / `format_timestamp`） |
 | 存储适配 | `stores/pg_core.py`、`stores/redis_working.py`、`stores/milvus_memory.py` | 分别实现 `CoreStore`、`WorkingStore`、`VectorStore` 协议 |
-| 模型客户端 | `llm.py`、`embeddings.py` | OpenAI 兼容的 chat/tool calling 与 embeddings 客户端（支持 `extra_headers`，用于 opencode `x-opencode-session`） |
+| 模型客户端 | `llm.py`、`embeddings.py` | OpenAI 兼容的 chat / `stream_chat`（流式内容增量 + 工具调用分片聚合）与 embeddings 客户端（支持 `extra_headers`，用于 opencode `x-opencode-session`） |
 | `bootstrap.py` / `cli.py` | 组装真实依赖 / 命令行对话 |
 | Web 服务 | `server.py` | FastAPI：会话注册表、REST + SSE 流式对话、记忆检索、静态前端托管 |
 | 前端页面 | `web/index.html`、`web/styles.css`、`web/app.js`、`web/favicon.svg` | 原生 HTML/CSS/JS 对话框：流式回复、记忆工具活动、人物画像侧栏、窗口进度、记忆检索、会话恢复 |
@@ -265,8 +265,9 @@ sequenceDiagram
 
 1. 构建 `messages = [system(最新画像), *session.history, user]`。
 2. 最多循环 `AGENT_MAX_TOOL_ROUNDS + 1` 次 LLM 调用：
-   - 若模型返回 `tool_calls` 且未达到工具轮数上限：追加 assistant(tool_calls) 消息 → 逐个执行工具并追加 `role="tool"` 消息 → 重建 system prompt → 继续调用 LLM。
-   - 否则取 `content.strip()` 作为最终回答；空回答或工具轮数耗尽仍无回答抛 `AgentLoopError`（本轮不归档）。
+   - 优先使用 `llm.stream_chat(messages, tools=toolbox.schemas(), on_delta=...)`（无该方法时回退 `llm.chat`）；`on_delta` 每收到一段内容即触发 observer `delta` 事件（首字实时下发），流结束后由客户端返回聚合的完整 `LLMResponse`（内容 + 工具调用分片聚合）。
+   - 若模型返回 `tool_calls` 且未达到工具轮数上限：追加 assistant(tool_calls) 消息 → 逐个执行工具并追加 `role="tool"` 消息 → 重建 system prompt → 继续调用 LLM（工具轮通常无内容 delta，最终轮再流式输出）。
+   - 否则取 `content.strip()` 作为最终回答；空回答或工具轮数耗尽仍无回答抛 `AgentLoopError`（本轮不归档、不提交后台任务）。
 3. 回复获取后**立即返回**：更新 `session.history`、递增 `AgentSession.turn_count` 并调用 `ingestor.submit(..., turn_index, created_at)` 提交后台记忆任务；不等待归档/总结。
 4. 把本轮 user / assistant 消息追加到 `session.history`，超过 `AGENT_HISTORY_MAX_TURNS * 2` 条时截断最早消息。
 5. 会话结束 / 新建会话替换时：`end_session` 先 `ingestor.wait_session` 等待后台队列排空，再由 `MemoryManager.end_session` 回写 PG、收尾总结剩余 buffer、清理 Redis。
@@ -278,6 +279,7 @@ sequenceDiagram
 - `{"type": "thinking", "round": int}`：每次调用 LLM 前触发。
 - `{"type": "tool_call", "name": str, "arguments": str}`：执行工具前触发。
 - `{"type": "tool_result", "name": str, "arguments": str, "result": str}`：工具执行后触发（`result` 为工具返回的 JSON 字符串）。
+- `{"type": "delta", "content": str}`：LLM 流式内容增量（每收到一段触发一次；`OpenAIChatClient.stream_chat` 的 `on_delta` 直通）。
 - `{"type": "turn_queued", "turn_index": int, "pending": True}`：本轮回复已完成且记忆任务已提交后台队列（不再同步等待归档/总结）。
 - `{"type": "memory_error", "message": str}`：仅提交后台任务本身失败时触发（如队列已关闭）；主流程仍返回回复。
 
@@ -340,6 +342,8 @@ sequenceDiagram
 | 工作副本异常丢失 | 读取时回退 PG；结束跳过回写并 warning |
 | 第 5 轮总结失败 / 后台 embed、Milvus 失败 | 后台任务记日志并写 `last_error(session_id)`（快照 `memory_error`），主流程回复不受影响；同会话后续任务继续按序执行（buffer 已含失败轮次时下一轮会重试总结） |
 | 后台记忆队列（`BackgroundIngestor`） | 同会话严格串行、跨会话线程池（默认 4 线程并发）；`end_session` / `close()` 等待排空；服务重启时未完成的后台任务会丢失（与活跃会话在进程内一致） |
+| 流式过程中断（网络/网关错误） | `stream_chat` 抛 `LLMError`；服务端发送 SSE `error`，本轮不归档/不提交后台任务；已到达前端的 `delta` 无法回收，前端按失败/不完整消息展示；会话可继续下一条消息 |
+| 流式工具调用缺函数名 | 聚合后抛 `LLMError`，按流式失败处理（不执行未知工具） |
 | 摘要为空 | `SummarizationError` |
 | Redis 最近总结缓存丢失 | 从 Milvus 最新回溯记忆回填（按 `(created_at, id)`） |
 | 跨用户检索 | `filter user_id ==` 标量过滤，恒不返回其他用户记录 |
@@ -391,11 +395,12 @@ sequenceDiagram
 | `status` | 开始及每次模型思考 | `message` |
 | `tool_start` | 执行记忆工具前 | `name`、`label`、`layer`（`core`/`recollection`/`archive`）、`detail`（查询词 / 摘要等） |
 | `tool_end` | 工具返回后 | `name`、`label`、`layer`、`ok`、`summary`（如「命中 N 条」「已写入 Redis 工作副本」或失败原因）、`detail` |
-| `final` | 得到最终回答 | `content` |
+| `delta` | LLM 流式输出每收到一段内容 | `content`（增量文本片段，按顺序拼接即最终回答；工具调用轮可能没有） |
+| `final` | 得到最终回答（流式结束后发送权威全文） | `content` |
 | `done` | 回复已返回且后台记忆任务已入队（流立即关闭） | 会话快照字段（`persona`/`persona_markdown`/`turn_count`/`window_progress`/`window_size`/`memory_pending`/`memory_error`/`core_version`）+ `turn_index` + `memory_async: true` + `recollection_created: null` |
 | `error` | 本轮异常（LLM / 存储 / 工具轮数超限） | `message` |
 
-- 实现：`chat_stream` 在持有会话锁的异步生成器中启动 `asyncio.create_task(asyncio.to_thread(worker))`；worker 执行 `agent.chat(..., observer)`，observer 通过 `loop.call_soon_threadsafe(queue.put_nowait, event)` 投递事件；生成器消费队列并用 `_translate_agent_event` 翻译为 SSE；得到最终回答后 worker 投递 `__final__`（含最终回答与会话快照）及 `None` 哨兵，流随即关闭。后台记忆任务继续在 `BackgroundIngestor` 执行，完成状态由 `GET /api/sessions/{id}` 快照（`memory_pending`）体现。异常被 worker 捕获并投递 `__error__` → SSE `error`，会话保持可继续使用（本轮未提交记忆任务、轮次未增加）。
+- 实现：`chat_stream` 在持有会话锁的异步生成器中启动 `asyncio.create_task(asyncio.to_thread(worker))`；worker 执行 `agent.chat(..., observer)`，observer 通过 `loop.call_soon_threadsafe(queue.put_nowait, event)` 投递事件；生成器消费队列并用 `_translate_agent_event` 翻译为 SSE（`thinking`→`status`、`tool_call/tool_result`→`tool_start/tool_end`、`delta`→`delta`）；得到最终回答后 worker 投递 `__final__`（含最终回答与会话快照）及 `None` 哨兵，流随即关闭。后台记忆任务继续在 `BackgroundIngestor` 执行，完成状态由 `GET /api/sessions/{id}` 快照（`memory_pending`）体现。异常被 worker 捕获并投递 `__error__` → SSE `error`，会话保持可继续使用（本轮未提交记忆任务、轮次未增加）。
 - `chat_once`（非流式）使用同一 observer 收集事件，返回 `reply/session/turn_index/recollection_created/tools`；`tools` 仅保留 `tool_start` / `tool_end` 两类翻译事件。
 - 工具标签映射 `TOOL_META` 与结果摘要 `_tool_result_summary` 位于 `server.py`；SSE 层不直接暴露记忆内部 ID 以外的敏感信息。
 
@@ -415,6 +420,7 @@ sequenceDiagram
 - Markdown 渲染：`renderMarkdown` 先 `escapeHtml`，再解析 fenced code / inline code / bold / headings / 列表 / 表格（生成 DOM 时使用 `textContent` 写入动态文本），不执行模型输出中的原始 HTML，防 XSS。
 - 侧栏：人物画像按 summary + preferences/background/goals/traits/facts/notes 结构化展示；回溯窗口进度条（进度来自 `window_progress/window_size`）；检索面板调用 `/search` 并在返回后平滑滚动到结果（每条结果展示 `记录时间：created_at_text`）；`结束会话并回写 PG` 经 `confirm` 确认后调用 `/end`，展示回写结果并把输入区切换为「已结束」提示；`新建会话` 调用 `POST /api/sessions`（后端自动收尾旧会话）。
 - 后台记忆状态：回复的 `done` 携带 `memory_pending` 与 `memory_async`；若后台仍有任务，输入框立即解锁（`state.sending=false`），消息 meta 显示「记忆归档中…」，前端调用 `waitForMemoryIngestion` 轮询快照直到 `memory_pending=0`，再更新 meta 为「已归档」/「回溯窗口 X/Y」并刷新侧栏；若 `memory_error` 非空则显示「记忆归档失败」与错误 pill。
+- 流式渲染：`delta` 事件调用 `updateStreamingMessage` 原地更新 `.markdown` 与 `.stream-cursor`（不重建整条消息，避免 `.msg-row` 入场动画重播与闪烁）；`final` 用权威全文替换并移除光标；`updateMessageEl` 更新已存在消息时设置 `style.animation="none"`。若流在 `final` 前断开且已有部分内容，前端标记为不完整错误。
 - 响应式：`> 960px` 双栏工作台；`<= 960px` 侧栏变为固定抽屉（`#menu-btn` 打开，遮罩 / Esc 关闭）；欢迎页 `<= 720px` 单列布局。
 
 ### 11.6 opencode 网关接入要点

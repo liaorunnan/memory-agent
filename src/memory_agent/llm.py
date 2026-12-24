@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
@@ -80,3 +81,71 @@ class OpenAIChatClient:
                 )
             )
         return LLMResponse(content=message.content or "", tool_calls=tool_calls)
+
+    def stream_chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        on_delta: Callable[[str], None] | None = None,
+    ) -> LLMResponse:
+        """流式调用 LLM：内容增量通过 on_delta 实时回调，返回聚合后的完整响应（含工具调用）。
+
+        工具调用分片按 index 聚合（id/name/arguments 可能分散在多个 chunk 中）。
+        流式过程中出错抛 LLMError；已回调的增量无法回收，由上层按失败轮次处理。
+        """
+        kwargs: dict[str, Any] = {"model": self.model, "messages": messages, "stream": True}
+        if self.temperature is not None:
+            kwargs["temperature"] = self.temperature
+        if tools:
+            kwargs["tools"] = tools
+            kwargs["tool_choice"] = "auto"
+
+        content_parts: list[str] = []
+        tool_call_parts: dict[int, dict[str, str]] = {}
+        try:
+            stream = self._client.chat.completions.create(**kwargs)
+            for chunk in stream:
+                choices = getattr(chunk, "choices", None) or []
+                if not choices:
+                    continue
+                delta = choices[0].delta
+                if delta is None:
+                    continue
+                text = getattr(delta, "content", None)
+                if text:
+                    content_parts.append(text)
+                    if on_delta is not None:
+                        on_delta(text)
+                for call_delta in getattr(delta, "tool_calls", None) or []:
+                    index = getattr(call_delta, "index", None)
+                    slot = len(tool_call_parts) if index is None else int(index)
+                    entry = tool_call_parts.setdefault(slot, {"id": "", "name": "", "arguments": ""})
+                    call_id = getattr(call_delta, "id", None)
+                    if call_id:
+                        entry["id"] = str(call_id)
+                    function = getattr(call_delta, "function", None)
+                    if function is not None:
+                        name = getattr(function, "name", None)
+                        if name and name != entry["name"]:
+                            entry["name"] += str(name)
+                        arguments = getattr(function, "arguments", None)
+                        if arguments:
+                            entry["arguments"] += str(arguments)
+        except LLMError:
+            raise
+        except Exception as exc:  # pragma: no cover - 依赖外部服务
+            raise LLMError(f"LLM 流式调用失败: {exc}") from exc
+
+        tool_calls: list[ToolCall] = []
+        for slot in sorted(tool_call_parts):
+            entry = tool_call_parts[slot]
+            if not entry["name"]:
+                raise LLMError("LLM 流式返回的工具调用缺少函数名")
+            tool_calls.append(
+                ToolCall(
+                    id=entry["id"] or f"call_{slot + 1}",
+                    name=entry["name"],
+                    arguments=entry["arguments"] or "{}",
+                )
+            )
+        return LLMResponse(content="".join(content_parts), tool_calls=tool_calls)

@@ -103,6 +103,7 @@ class MemoryAgent:
           - {"type": "thinking", "round": int}
           - {"type": "tool_call", "name": str, "arguments": str}
           - {"type": "tool_result", "name": str, "arguments": str, "result": str}
+          - {"type": "delta", "content": str}（LLM 流式输出增量；首字到达即推送）
           - {"type": "turn_queued", "turn_index": int, "pending": True}
             （本轮归档 / 回溯窗口推进 / 总结已提交后台队列，主流程立即返回）
           - {"type": "memory_error", "message": str}（仅极端情况下提交后台任务失败）
@@ -116,11 +117,19 @@ class MemoryAgent:
             {"role": "user", "content": user_message},
         ]
         toolbox = MemoryToolbox(self.manager, session.session_id, session.user_id)
+        stream_fn = getattr(self.llm, "stream_chat", None)
+
+        def on_delta(text: str) -> None:
+            if text:
+                _notify(observer, {"type": "delta", "content": text})
 
         final_answer: str | None = None
         for round_index in range(self.max_tool_rounds + 1):
             _notify(observer, {"type": "thinking", "round": round_index})
-            response = self.llm.chat(messages, tools=toolbox.schemas())
+            if callable(stream_fn):
+                response = stream_fn(messages, tools=toolbox.schemas(), on_delta=on_delta)
+            else:
+                response = self.llm.chat(messages, tools=toolbox.schemas())
 
             if response.tool_calls and round_index < self.max_tool_rounds:
                 messages.append(
