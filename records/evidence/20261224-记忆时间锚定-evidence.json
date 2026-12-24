@@ -1,0 +1,496 @@
+{
+  "date": "2026-12-24",
+  "started_at": "2026-12-24T09:32:53+08:00",
+  "base_url": "http://127.0.0.1:8000",
+  "provider": "opencode",
+  "model": "deepseek-v4.1-flash",
+  "embedding_model": "qwen3-embedding-8b",
+  "timezone": "Asia/Shanghai",
+  "today": "2026-12-24",
+  "user_a": "time_anchor_093253",
+  "user_b": "time_past_093253",
+  "steps": [
+    {
+      "name": "A1 第 1 轮把「下周去打羽毛球」改写为绝对日期并写入画像（Redis 工作副本）",
+      "ok": true,
+      "detail": "{\"persona\": {\"summary\": \"苏澄，南京的产品设计师，喜欢打羽毛球。\", \"traits\": [], \"preferences\": [], \"background\": [\"用户叫苏澄，在南京做产品设计工作。\"], \"goals\": [], \"facts\": [], \"notes\": [\"计划 2026-12-28 至 2027-01-03（2026-12-24 提到的“下周”）去打羽毛球。\"]}, \"trace\": [{\"phase\": \"start\", \"label\": \"更新人物画像\", \"detail\": \"摘要：苏澄，南京的产品设计师，喜欢打羽毛球。\"}, {\"phase\": \"end\", \"label\": \"更新人物画像\", \"summary\": \"已写入 Redis 工作副本\", \"ok\": true}]}"
+    },
+    {
+      "name": "A2 第 5 轮触发真实回溯总结，窗口清零",
+      "ok": true,
+      "detail": "{\"progress\": 0, \"created\": true}"
+    },
+    {
+      "name": "A3 回溯总结已把「下周」改写为 2026-12-28 至 2027-01-03 并带记录时间",
+      "ok": true,
+      "detail": "{\"top_summary\": \"- 用户身份：苏澄，在南京做产品设计。\\n- 个人安排：2026-12-24 提到的“下周”去打羽毛球，具体为 2026-12-28 至 2027-01-03。\\n- 烹饪偏好：最近在学做饭，最喜欢做番茄牛腩。\\n- 公司安排：2026-12-24 提到公司将在“下个月”即 2027-01 搬新办公室，未说明具体日期。\\n- 日常习惯：平时周末喜欢去南京玄武湖散步。\\n- 待办事项：目前没有未解决的问题或待办事项；用户只要求把打羽毛球安排记入日程，助手已确认记录。\", \"created_at_text\": \"2026-12-24 09:33:29 +08:00（周四）\"}"
+    },
+    {
+      "name": "A4 归档原话保留「下周」原文但带可读记录时间（今天/周四）",
+      "ok": true,
+      "detail": "{\"hit\": {\"memory_id\": \"0f1dc121da314d2e8273f62e0d289bc6:0001:user\", \"role\": \"user\", \"content\": \"你好，我叫苏澄，在南京做产品设计。另外我下周去打羽毛球，请把这件事记进我的安排里，回答请简洁。\", \"turn_index\": 1, \"session_id\": \"0f1dc121da314d2e8273f62e0d289bc6\", \"created_at\": 1798075979, \"created_at_text\": \"2026-12-24 09:32:59 +08:00（周四）\", \"score\": 0.614}}"
+    },
+    {
+      "name": "U1 浏览器新会话（自动收尾旧会话并回写 PG）侧栏加载含绝对日期的画像",
+      "ok": true,
+      "detail": "苏澄，南京的产品设计师，喜欢打羽毛球。 | 偏好 | 最近在学做饭，最喜欢做番茄牛腩 | 周末喜欢去南京玄武湖散步 | 背景与经历 | 用户叫苏澄，在南京做产品设计工作。 | 备注 | 计划 2026-12-28 至 2027-01-03（2026-12-24 提到的“下周”）去打羽毛球。 | 2027-01（2026-12-24 提到的“下个月”）公司要搬新办公室"
+    },
+    {
+      "name": "U2 前端检索结果展示「记录时间：YYYY-MM-DD ...（周四）」",
+      "ok": true,
+      "detail": "[\"记录时间：2026-12-24 09:32:59 +08:00（周四）\", \"记录时间：2026-12-24 09:32:59 +08:00（周四）\", \"记录时间：2026-12-24 09:33:24 +08:00（周四）\"]"
+    },
+    {
+      "name": "U3 浏览器跨会话召回：答出羽毛球与绝对日期范围，并显示记忆检索 trace",
+      "ok": true,
+      "detail": "{\"reply\": \"你之前说的是去打羽毛球，当时（2026-12-24 周四）说的是「下周」，换算成具体日期就是 2026-12-28 至 2027-01-03 这一周。这条安排已经记在你的档案里了。\", \"trace\": [\"检索回溯记忆\\n命中 1 条\", \"检索归档记忆\\n命中 5 条\"]}"
+    },
+    {
+      "name": "U4 浏览器结束会话正常且无 console/page 报错",
+      "ok": true,
+      "detail": "{\"console\": [], \"page\": [], \"bar\": \"会话已结束，人物画像已处理，Redis 工作区已清理\\n开始新会话\"}"
+    },
+    {
+      "name": "B1 旧数据（2026-11-19）检索结果显示 created_at_text=2026-11-19 ...（周四）",
+      "ok": true,
+      "detail": "{\"rec\": \"2026-11-19 10:05:00 +08:00（周四）\", \"arc\": \"2026-11-19 10:00:00 +08:00（周四）\"}"
+    },
+    {
+      "name": "B2 模型检索回溯+归档，按 2026-11-19 记录时间把「下周」换算为 2026-11-23 至 2026-11-29（未按今天 2026-12-24 误解）",
+      "ok": true,
+      "detail": "{\"reply\": \"你是在 2026-11-19（周四）说「我下周去爬黄山」的，按记录时间去换算，「下周」对应 **2026-11-23 至 2026-11-29**（周一至周日）。这个时间段现在已经过去了，你当时没有说更具体的天数。\", \"trace\": [{\"phase\": \"start\", \"label\": \"检索回溯记忆\", \"detail\": \"爬黄山 计划 时间\"}, {\"phase\": \"end\", \"label\": \"检索回溯记忆\", \"summary\": \"命中 1 条\", \"ok\": true}, {\"phase\": \"start\", \"label\": \"检索归档记忆\", \"detail\": \"爬黄山 出发 时间安排\"}, {\"phase\": \"end\", \"label\": \"检索归档记忆\", \"summary\": \"命中 1 条\", \"ok\": true}]}"
+    },
+    {
+      "name": "C1 测试用户（含之前两次临时联调用户）三层数据清理并校验为 0",
+      "ok": true,
+      "detail": "{\"users\": [\"time_anchor_093253\", \"time_past_093253\", \"time_live_093012\", \"time_past_093128\"], \"pg\": {\"time_anchor_093253\": 1, \"time_past_093253\": 1, \"time_live_093012\": 1, \"time_past_093128\": 1}, \"redis\": {\"time_anchor_093253\": [\"memory:summary:latest:time_anchor_093253\"], \"time_past_093253\": [\"memory:summary:latest:time_past_093253\"], \"time_live_093012\": [\"memory:summary:latest:time_live_093012\"], \"time_past_093128\": [\"memory:summary:latest:time_past_093128\"]}, \"milvus\": {\"time_anchor_093253\": {\"recollection_memory\": {\"before\": 2, \"after\": 0}, \"archive_memory\": {\"before\": 12, \"after\": 0}}, \"time_past_093253\": {\"recollection_memory\": {\"before\": 2, \"after\": 0}, \"archive_memory\": {\"before\": 3, \"after\": 0}}, \"time_live_093012\": {\"recollection_memory\": {\"before\": 2, \"after\": 0}, \"archive_memory\": {\"before\": 12, \"after\": 0}}, \"time_past_093128\": {\"recollection_memory\": {\"before\": 2, \"after\": 0}, \"archive_memory\": {\"before\": 3, \"after\": 0}}}, \"post_check\": {\"pg_remaining\": {\"time_anchor_093253\": 0, \"time_past_093253\": 0, \"time_live_093012\": 0, \"time_past_093128\": 0}, \"redis_time_anchor_093253\": 0, \"redis_time_past_093253\": 0, \"redis_time_live_093012\": 0, \"redis_time_past_093128\": 0}}"
+    }
+  ],
+  "turns": [
+    {
+      "turn_index": 1,
+      "message": "你好，我叫苏澄，在南京做产品设计。另外我下周去打羽毛球，请把这件事记进我的安排里，回答请简洁。",
+      "reply": "已记下：苏澄，南京产品设计师；安排：2026-12-28 至 2027-01-03 打羽毛球。",
+      "trace": [
+        {
+          "phase": "start",
+          "label": "更新人物画像",
+          "detail": "摘要：苏澄，南京的产品设计师，喜欢打羽毛球。"
+        },
+        {
+          "phase": "end",
+          "label": "更新人物画像",
+          "summary": "已写入 Redis 工作副本",
+          "ok": true
+        }
+      ],
+      "seconds": 7.28,
+      "window_progress": 1,
+      "recollection_created": false,
+      "persona": {
+        "summary": "苏澄，南京的产品设计师，喜欢打羽毛球。",
+        "traits": [],
+        "preferences": [],
+        "background": [
+          "用户叫苏澄，在南京做产品设计工作。"
+        ],
+        "goals": [],
+        "facts": [],
+        "notes": [
+          "计划 2026-12-28 至 2027-01-03（2026-12-24 提到的“下周”）去打羽毛球。"
+        ]
+      }
+    },
+    {
+      "turn_index": 2,
+      "message": "我最近在学做饭，最喜欢做番茄牛腩。",
+      "reply": "记下了：你最近在学做饭，最爱做番茄牛腩。",
+      "trace": [
+        {
+          "phase": "start",
+          "label": "更新人物画像",
+          "detail": "append"
+        },
+        {
+          "phase": "end",
+          "label": "更新人物画像",
+          "summary": "已写入 Redis 工作副本",
+          "ok": true
+        }
+      ],
+      "seconds": 6.23,
+      "window_progress": 2,
+      "recollection_created": false,
+      "persona": {
+        "summary": "苏澄，南京的产品设计师，喜欢打羽毛球。",
+        "traits": [],
+        "preferences": [
+          "最近在学做饭，最喜欢做番茄牛腩"
+        ],
+        "background": [
+          "用户叫苏澄，在南京做产品设计工作。",
+          "苏澄，在南京从事产品设计工作"
+        ],
+        "goals": [],
+        "facts": [],
+        "notes": [
+          "计划 2026-12-28 至 2027-01-03（2026-12-24 提到的“下周”）去打羽毛球。"
+        ]
+      }
+    },
+    {
+      "turn_index": 3,
+      "message": "我们公司下个月要搬新办公室。",
+      "reply": "已记下：公司计划在 2027-01（也就是你说的“下个月”）搬新办公室，我也顺手去掉了一条重复的信息。",
+      "trace": [
+        {
+          "phase": "start",
+          "label": "更新人物画像",
+          "detail": "append"
+        },
+        {
+          "phase": "end",
+          "label": "更新人物画像",
+          "summary": "已写入 Redis 工作副本",
+          "ok": true
+        },
+        {
+          "phase": "start",
+          "label": "更新人物画像",
+          "detail": "remove"
+        },
+        {
+          "phase": "end",
+          "label": "更新人物画像",
+          "summary": "已写入 Redis 工作副本",
+          "ok": true
+        }
+      ],
+      "seconds": 8.46,
+      "window_progress": 3,
+      "recollection_created": false,
+      "persona": {
+        "summary": "苏澄，南京的产品设计师，喜欢打羽毛球。",
+        "traits": [],
+        "preferences": [
+          "最近在学做饭，最喜欢做番茄牛腩"
+        ],
+        "background": [
+          "用户叫苏澄，在南京做产品设计工作。"
+        ],
+        "goals": [],
+        "facts": [],
+        "notes": [
+          "计划 2026-12-28 至 2027-01-03（2026-12-24 提到的“下周”）去打羽毛球。",
+          "2027-01（2026-12-24 提到的“下个月”）公司要搬新办公室"
+        ]
+      }
+    },
+    {
+      "turn_index": 4,
+      "message": "我平时周末喜欢去玄武湖散步。",
+      "reply": "已记下：你平时周末喜欢去南京玄武湖散步。",
+      "trace": [
+        {
+          "phase": "start",
+          "label": "更新人物画像",
+          "detail": "append"
+        },
+        {
+          "phase": "end",
+          "label": "更新人物画像",
+          "summary": "已写入 Redis 工作副本",
+          "ok": true
+        }
+      ],
+      "seconds": 6.94,
+      "window_progress": 4,
+      "recollection_created": false,
+      "persona": {
+        "summary": "苏澄，南京的产品设计师，喜欢打羽毛球。",
+        "traits": [],
+        "preferences": [
+          "最近在学做饭，最喜欢做番茄牛腩",
+          "周末喜欢去南京玄武湖散步"
+        ],
+        "background": [
+          "用户叫苏澄，在南京做产品设计工作。"
+        ],
+        "goals": [],
+        "facts": [],
+        "notes": [
+          "计划 2026-12-28 至 2027-01-03（2026-12-24 提到的“下周”）去打羽毛球。",
+          "2027-01（2026-12-24 提到的“下个月”）公司要搬新办公室"
+        ]
+      }
+    },
+    {
+      "turn_index": 5,
+      "message": "好的，谢谢你。",
+      "reply": "不客气，随时找我。",
+      "trace": [],
+      "seconds": 7.47,
+      "window_progress": 0,
+      "recollection_created": true,
+      "persona": {
+        "summary": "苏澄，南京的产品设计师，喜欢打羽毛球。",
+        "traits": [],
+        "preferences": [
+          "最近在学做饭，最喜欢做番茄牛腩",
+          "周末喜欢去南京玄武湖散步"
+        ],
+        "background": [
+          "用户叫苏澄，在南京做产品设计工作。"
+        ],
+        "goals": [],
+        "facts": [],
+        "notes": [
+          "计划 2026-12-28 至 2027-01-03（2026-12-24 提到的“下周”）去打羽毛球。",
+          "2027-01（2026-12-24 提到的“下个月”）公司要搬新办公室"
+        ]
+      }
+    }
+  ],
+  "session_a": {
+    "session_id": "0f1dc121da314d2e8273f62e0d289bc6",
+    "created": {
+      "session_id": "0f1dc121da314d2e8273f62e0d289bc6",
+      "user_id": "time_anchor_093253",
+      "turn_count": 0,
+      "window_progress": 0,
+      "window_size": 5,
+      "core_version": 1,
+      "persona": {
+        "summary": "",
+        "traits": [],
+        "preferences": [],
+        "background": [],
+        "goals": [],
+        "facts": [],
+        "notes": []
+      },
+      "persona_markdown": "### 画像摘要\n（暂无摘要）\n### 性格与沟通风格\n- （暂无记录）\n### 偏好\n- （暂无记录）\n### 背景与经历\n- （暂无记录）\n### 目标\n- （暂无记录）\n### 其他稳定事实\n- （暂无记录）\n### 备注\n- （暂无记录）",
+      "ended": false,
+      "messages": []
+    }
+  },
+  "search_a": {
+    "recollection": {
+      "layer": "recollection",
+      "query": "苏澄 羽毛球 下周安排",
+      "count": 1,
+      "results": [
+        {
+          "memory_id": "179807600946900003806af44cfe834bb9",
+          "summary": "- 用户身份：苏澄，在南京做产品设计。\n- 个人安排：2026-12-24 提到的“下周”去打羽毛球，具体为 2026-12-28 至 2027-01-03。\n- 烹饪偏好：最近在学做饭，最喜欢做番茄牛腩。\n- 公司安排：2026-12-24 提到公司将在“下个月”即 2027-01 搬新办公室，未说明具体日期。\n- 日常习惯：平时周末喜欢去南京玄武湖散步。\n- 待办事项：目前没有未解决的问题或待办事项；用户只要求把打羽毛球安排记入日程，助手已确认记录。",
+          "turn_start": 1,
+          "turn_end": 5,
+          "session_id": "0f1dc121da314d2e8273f62e0d289bc6",
+          "created_at": 1798076009,
+          "created_at_text": "2026-12-24 09:33:29 +08:00（周四）",
+          "score": 0.649
+        }
+      ]
+    },
+    "archive": {
+      "layer": "archive",
+      "query": "下周去打羽毛球",
+      "count": 3,
+      "results": [
+        {
+          "memory_id": "0f1dc121da314d2e8273f62e0d289bc6:0001:assistant",
+          "role": "assistant",
+          "content": "已记下：苏澄，南京产品设计师；安排：2026-12-28 至 2027-01-03 打羽毛球。",
+          "turn_index": 1,
+          "session_id": "0f1dc121da314d2e8273f62e0d289bc6",
+          "created_at": 1798075979,
+          "created_at_text": "2026-12-24 09:32:59 +08:00（周四）",
+          "score": 0.6686
+        },
+        {
+          "memory_id": "0f1dc121da314d2e8273f62e0d289bc6:0001:user",
+          "role": "user",
+          "content": "你好，我叫苏澄，在南京做产品设计。另外我下周去打羽毛球，请把这件事记进我的安排里，回答请简洁。",
+          "turn_index": 1,
+          "session_id": "0f1dc121da314d2e8273f62e0d289bc6",
+          "created_at": 1798075979,
+          "created_at_text": "2026-12-24 09:32:59 +08:00（周四）",
+          "score": 0.614
+        },
+        {
+          "memory_id": "0f1dc121da314d2e8273f62e0d289bc6:0005:assistant",
+          "role": "assistant",
+          "content": "不客气，随时找我。",
+          "turn_index": 5,
+          "session_id": "0f1dc121da314d2e8273f62e0d289bc6",
+          "created_at": 1798076004,
+          "created_at_text": "2026-12-24 09:33:24 +08:00（周四）",
+          "score": 0.5845
+        }
+      ]
+    }
+  },
+  "ui": {
+    "console_errors": [],
+    "page_errors": [],
+    "persona_loaded": "苏澄，南京的产品设计师，喜欢打羽毛球。\n偏好\n最近在学做饭，最喜欢做番茄牛腩\n周末喜欢去南京玄武湖散步\n背景与经历\n用户叫苏澄，在南京做产品设计工作。\n备注\n计划 2026-12-28 至 2027-01-03（2026-12-24 提到的“下周”）去打羽毛球。\n2027-01（2026-12-24 提到的“下个月”）公司要搬新办公室",
+    "search_meta": [
+      "记录时间：2026-12-24 09:32:59 +08:00（周四）",
+      "记录时间：2026-12-24 09:32:59 +08:00（周四）",
+      "记录时间：2026-12-24 09:33:24 +08:00（周四）",
+      "记录时间：2026-12-24 09:33:21 +08:00（周四）",
+      "记录时间：2026-12-24 09:33:21 +08:00（周四）"
+    ],
+    "recall_reply": "你之前说的是去打羽毛球，当时（2026-12-24 周四）说的是「下周」，换算成具体日期就是 2026-12-28 至 2027-01-03 这一周。这条安排已经记在你的档案里了。",
+    "recall_trace": [
+      "检索回溯记忆\n命中 1 条",
+      "检索归档记忆\n命中 5 条"
+    ],
+    "ended_bar": "会话已结束，人物画像已处理，Redis 工作区已清理\n开始新会话"
+  },
+  "user_b_seed": {
+    "archive": {
+      "id": "past_seed_093253:0001:user",
+      "user_id": "time_past_093253",
+      "session_id": "past_seed_093253",
+      "turn_index": 1,
+      "role": "user",
+      "content": "我下周去爬黄山，帮我记一下。",
+      "created_at": 1795053600
+    },
+    "recollection": {
+      "id": "1798076029675000009525a967c1484cf8",
+      "user_id": "time_past_093253",
+      "session_id": "past_seed_093253",
+      "summary": "用户提到下周计划去爬黄山。",
+      "turn_start": 1,
+      "turn_end": 1,
+      "created_at": 1795053900
+    },
+    "seed_time_text": "2026-11-19 10:00:00 +08:00（周四）",
+    "expected_range": "2026-11-23 至 2026-11-29"
+  },
+  "user_b_recall": {
+    "session_id": "b6176b29372a45fa85bc324bd78335f2",
+    "message": "我之前说要去爬黄山，具体是哪个时间段？请先查记忆再回答，回答尽量简洁，并给出绝对日期范围。",
+    "reply": "你是在 2026-11-19（周四）说「我下周去爬黄山」的，按记录时间去换算，「下周」对应 **2026-11-23 至 2026-11-29**（周一至周日）。这个时间段现在已经过去了，你当时没有说更具体的天数。",
+    "trace": [
+      {
+        "phase": "start",
+        "label": "检索回溯记忆",
+        "detail": "爬黄山 计划 时间"
+      },
+      {
+        "phase": "end",
+        "label": "检索回溯记忆",
+        "summary": "命中 1 条",
+        "ok": true
+      },
+      {
+        "phase": "start",
+        "label": "检索归档记忆",
+        "detail": "爬黄山 出发 时间安排"
+      },
+      {
+        "phase": "end",
+        "label": "检索归档记忆",
+        "summary": "命中 1 条",
+        "ok": true
+      }
+    ],
+    "seconds": 9.2,
+    "end": {
+      "session_id": "b6176b29372a45fa85bc324bd78335f2",
+      "user_id": "time_past_093253",
+      "turns": 1,
+      "persona_flushed": false,
+      "core_version": null,
+      "final_recollection_id": "1798076044495000055e9a9f0188a04a2d"
+    }
+  },
+  "cleanup": {
+    "users": [
+      "time_anchor_093253",
+      "time_past_093253",
+      "time_live_093012",
+      "time_past_093128"
+    ],
+    "pg": {
+      "time_anchor_093253": 1,
+      "time_past_093253": 1,
+      "time_live_093012": 1,
+      "time_past_093128": 1
+    },
+    "redis": {
+      "time_anchor_093253": [
+        "memory:summary:latest:time_anchor_093253"
+      ],
+      "time_past_093253": [
+        "memory:summary:latest:time_past_093253"
+      ],
+      "time_live_093012": [
+        "memory:summary:latest:time_live_093012"
+      ],
+      "time_past_093128": [
+        "memory:summary:latest:time_past_093128"
+      ]
+    },
+    "milvus": {
+      "time_anchor_093253": {
+        "recollection_memory": {
+          "before": 2,
+          "after": 0
+        },
+        "archive_memory": {
+          "before": 12,
+          "after": 0
+        }
+      },
+      "time_past_093253": {
+        "recollection_memory": {
+          "before": 2,
+          "after": 0
+        },
+        "archive_memory": {
+          "before": 3,
+          "after": 0
+        }
+      },
+      "time_live_093012": {
+        "recollection_memory": {
+          "before": 2,
+          "after": 0
+        },
+        "archive_memory": {
+          "before": 12,
+          "after": 0
+        }
+      },
+      "time_past_093128": {
+        "recollection_memory": {
+          "before": 2,
+          "after": 0
+        },
+        "archive_memory": {
+          "before": 3,
+          "after": 0
+        }
+      }
+    },
+    "post_check": {
+      "pg_remaining": {
+        "time_anchor_093253": 0,
+        "time_past_093253": 0,
+        "time_live_093012": 0,
+        "time_past_093128": 0
+      },
+      "redis_time_anchor_093253": 0,
+      "redis_time_past_093253": 0,
+      "redis_time_live_093012": 0,
+      "redis_time_past_093128": 0
+    }
+  },
+  "cleanup_verified": true,
+  "finished_at": "2026-12-24T09:34:06+08:00",
+  "passed": true
+}

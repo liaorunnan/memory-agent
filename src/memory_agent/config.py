@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     summary_on_end: bool = True
     agent_max_tool_rounds: int = Field(default=6, ge=0)
     agent_history_max_turns: int = Field(default=50, ge=1)
+    # 时间锚定：注入提示词、格式化记忆时间统一使用该 IANA 时区
+    memory_timezone: str = "Asia/Shanghai"
     log_level: str = "INFO"
 
     # Web 前端对话框

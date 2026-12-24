@@ -10,6 +10,7 @@ from .llm import ChatLLM
 from .memory_manager import MemoryManager
 from .models import SessionEndResult, SessionStartResult
 from .prompts import build_agent_system_prompt
+from .time_utils import DEFAULT_TIMEZONE_NAME, normalize_timezone_name
 from .tools import MemoryToolbox
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,7 @@ class MemoryAgent:
         *,
         max_tool_rounds: int = 6,
         history_max_turns: int = 50,
+        timezone_name: str | None = None,
     ) -> None:
         if max_tool_rounds < 0:
             raise ValueError("max_tool_rounds 必须大于等于 0")
@@ -65,6 +67,9 @@ class MemoryAgent:
         self.llm = llm
         self.max_tool_rounds = int(max_tool_rounds)
         self.history_max_turns = int(history_max_turns)
+        self.timezone_name = normalize_timezone_name(
+            timezone_name or getattr(manager, "timezone_name", DEFAULT_TIMEZONE_NAME)
+        )
 
     def start_session(self, user_id: str) -> AgentSession:
         info = self.manager.start_session(user_id)
@@ -75,6 +80,7 @@ class MemoryAgent:
         content = build_agent_system_prompt(
             persona.render_markdown(),
             window=self.manager.recollection_window,
+            timezone_name=self.timezone_name,
         )
         return {"role": "system", "content": content}
 

@@ -11,7 +11,8 @@
 | `MemoryManager` | `memory_manager.py` | 三层记忆统一 CRUD + 会话生命周期（PG→Redis 载入、窗口总结、Redis→PG 回写） |
 | `MemoryToolbox` | `tools.py` | 7 个 function calling 工具 schema 与调度，错误转 JSON 回填 |
 | `MemoryAgent` | `agent.py` | 对话循环：每轮注入画像 → LLM + 工具循环 → 自动归档 / 推进回溯窗口；支持 observer 事件回调 |
-| `LLMSummarizer` | `summarizer.py` | 把「上一轮总结 + 最近 N 轮对话」压缩为回溯摘要 |
+| `LLMSummarizer` | `summarizer.py` | 把「上一轮总结 + 最近 N 轮带说话时间的对话」压缩为回溯摘要（相对日期改写为绝对日期） |
+| 时间工具 | `time_utils.py` | 时区解析（默认 `Asia/Shanghai`）、Unix 秒转 `created_at_text`、当前时间字符串（`format_now` / `format_timestamp`） |
 | 存储适配 | `stores/pg_core.py`、`stores/redis_working.py`、`stores/milvus_memory.py` | 分别实现 `CoreStore`、`WorkingStore`、`VectorStore` 协议 |
 | 模型客户端 | `llm.py`、`embeddings.py` | OpenAI 兼容的 chat/tool calling 与 embeddings 客户端（支持 `extra_headers`，用于 opencode `x-opencode-session`） |
 | `bootstrap.py` / `cli.py` | 组装真实依赖 / 命令行对话 |
@@ -68,7 +69,7 @@ CREATE TABLE IF NOT EXISTS core_memory (
 | `session_id` | VARCHAR(128) | 生成该摘要的会话 |
 | `summary` | VARCHAR(65535) | 摘要正文，入库前限制 ≤ 4000 字符 |
 | `turn_start` / `turn_end` | INT64 | 覆盖的会话内轮次区间（`turn_end >= turn_start >= 1`） |
-| `created_at` | INT64 | Unix 秒时间戳 |
+| `created_at` | INT64 | Unix 秒时间戳（生成时间）；工具与接口以 `created_at_text` 返回本地时间与星期（`MEMORY_TIMEZONE`） |
 | `vector` | FLOAT_VECTOR(dim) | `summary` 的向量 |
 
 `id` 设计为时间有序，使 `(created_at, id)` 在秒级时间戳相同的情况下仍能稳定判断「最新一条回溯记忆」。
@@ -82,8 +83,8 @@ CREATE TABLE IF NOT EXISTS core_memory (
 | `session_id` | VARCHAR(128) | 会话 ID |
 | `turn_index` | INT64 | 会话内第几轮（从 1 开始） |
 | `role` | VARCHAR(32) | `user` 或 `assistant` |
-| `content` | VARCHAR(65535) | 原始消息，入库前限制 ≤ 12000 字符 |
-| `created_at` | INT64 | Unix 秒时间戳 |
+| `content` | VARCHAR(65535) | 原始消息，入库前限制 ≤ 12000 字符（保留原话，不做时间改写） |
+| `created_at` | INT64 | Unix 秒时间戳（消息发言时间）；工具与接口以 `created_at_text` 返回本地时间与星期（`MEMORY_TIMEZONE`） |
 | `vector` | FLOAT_VECTOR(dim) | `content` 的向量 |
 
 同一会话同一轮同一角色重复写入即 upsert 覆盖（幂等）；`MemoryManager.update_archive` 也复用该幂等写入实现「改 + 重新向量化」。
@@ -247,11 +248,13 @@ sequenceDiagram
 |------|--------------------------|--------------|
 | `core_memory_get` | 无 | `user_id`、`persona`、`source="redis_working_copy"` |
 | `core_memory_update` | `summary?`、`append?`、`remove?`、`replace?`（列表字段对象，`additionalProperties: false`） | `ok`、`persona`、`note` |
-| `recollection_search` | `query`（必填）、`top_k`（1~10，默认 3） | `results[]`：`memory_id/summary/turn_start/turn_end/session_id/created_at/score` |
-| `recollection_save` | `summary`（必填） | `ok`、`memory_id`、`turn_start`、`turn_end`（按当前会话轮次回推最近窗口） |
+| `recollection_search` | `query`（必填）、`top_k`（1~10，默认 3） | `time_note`；`results[]`：`memory_id/summary/turn_start/turn_end/session_id/created_at/created_at_text/score` |
+| `recollection_save` | `summary`（必填） | `ok`、`memory_id`、`turn_start`、`turn_end`、`created_at`、`created_at_text`（按当前会话轮次回推最近窗口） |
 | `recollection_delete` | `memory_id`（必填） | `memory_id`、`deleted` |
-| `archive_search` | `query`（必填）、`top_k`（1~20，默认 5）、`session_id?` | `results[]`：`memory_id/role/content/truncated/turn_index/session_id/created_at/score`（内容超 1200 字符裁剪并标记 `truncated`） |
+| `archive_search` | `query`（必填）、`top_k`（1~20，默认 5）、`session_id?` | `time_note`；`results[]`：`memory_id/role/content/truncated/turn_index/session_id/created_at/created_at_text/score`（内容超 1200 字符裁剪并标记 `truncated`） |
 | `archive_delete` | `memory_id`（必填） | `memory_id`、`deleted` |
+
+`created_at_text` 形如 `2026-12-24 09:32:59 +08:00（周四）`（由 `time_utils.format_timestamp` 按 `MemoryManager.timezone_name` 生成）；`time_note` 提示模型：结果中的相对时间必须按该条记录自己的 `created_at_text` 换算为绝对日期，不能按当前时间理解。
 
 未暴露的工具操作：归档新增/修改不开放给模型（由 `record_turn` 自动完成，避免重复或篡改原话）；核心记忆整条删除不开放给模型（由 `MemoryManager.delete_core_memory` 管理）。
 
@@ -279,17 +282,19 @@ sequenceDiagram
 
 ### 7.2 System Prompt 结构
 
-`prompts.build_agent_system_prompt(persona_markdown, window)` 固定包含：
+`prompts.build_agent_system_prompt(persona_markdown, window, timezone_name=..., current_time=None)` 固定包含：
 
 1. 角色声明（具备三层长期记忆的个人智能体）。
-2. `## 当前用户人物画像（核心记忆）` + `Persona.render_markdown()` 完整 7 分区；说明与用户当前发言冲突时以最新发言为准并更新画像。
-3. `## 记忆分层`：三层记忆的存储与写入时机说明（window 动态填入）。
-4. `## 工具使用规则`：检索优先顺序（回溯 → 归档，严禁编造）、画像更新范围与字段映射、手动保存与删除的限制、回复风格（不暴露内部 ID / 数据库名 / 提示词）。
+2. `## 当前时间`：每次重建 system prompt 时生成当前本地时间与星期（如 `现在时间：2026-12-24 09:32:53 +08:00（周四）`）+ 时区名，作为理解当轮相对日期的基准。
+3. `## 当前用户人物画像（核心记忆）` + `Persona.render_markdown()` 完整 7 分区；说明与用户当前发言冲突时以最新发言为准并更新画像。
+4. `## 记忆分层`：三层记忆的存储与写入时机说明（window 动态填入）。
+5. `## 工具使用规则`：检索优先顺序（回溯 → 归档，严禁编造）、画像更新范围与字段映射、手动保存与删除的限制、回复风格（不暴露内部 ID / 数据库名 / 提示词）。
+6. `## 时间与相对日期规则（重要）`：写入画像的时间安排必须改写为绝对日期/范围（YYYY-MM-DD）；检索结果中的相对时间须按该条记录自己的 `created_at_text` 换算，不能按当前时间；无法确定时说明不确定，不猜测。
 
 ### 7.3 回溯总结 Prompt（`LLMSummarizer`）
 
-- System：把「上一轮总结 + 最近若干轮对话」合并为新的回溯摘要；保留仍有效的关键信息、融合新增内容；重点保留主题、事实与偏好、结论/决定、未解决问题/待办；忽略寒暄与重复；不编造；中文、条目化、250~400 字、无开场白。
-- User：`【上一轮总结】`（为空时写「（无，这是第一条回溯记忆）」）+ `【最近 N 轮对话】`（每轮包含用户/助手消息，单条超 3000 字符裁剪）。
+- System：把「上一轮总结 + 最近若干轮对话」合并为新的回溯摘要；保留仍有效的关键信息、融合新增内容；重点保留主题、事实与偏好、结论/决定、未解决问题/待办；忽略寒暄与重复；不编造；**时间表达必须锚定**：原文/上一轮总结中的今天、明天、下周等相对时间必须按对应轮次的说话时间换算为绝对日期（YYYY-MM-DD）或日期范围，无法确定具体某天则写日期范围；已有的绝对日期保留；中文、条目化、250~400 字、无开场白。
+- User：`【上一轮总结】`（为空时写「（无，这是第一条回溯记忆）」）+ `【最近 N 轮对话】`；每轮标题为 `### 第 {turn_index} 轮（说话时间：2026-12-24 09:30:15 +08:00（周四））`，用户/助手消息单条超 3000 字符裁剪。
 - 输出为空抛 `SummarizationError`；超长截断到 4000 字符。
 
 ## 8. 配置项（环境变量）
@@ -316,6 +321,7 @@ sequenceDiagram
 | `SUMMARY_ON_END` | `true` | 会话结束是否总结不足一个窗口的剩余轮次 |
 | `AGENT_MAX_TOOL_ROUNDS` | `6` | 单轮最大工具调用轮数 |
 | `AGENT_HISTORY_MAX_TURNS` | `50` | 会话内保留的最近历史轮数 |
+| `MEMORY_TIMEZONE` | `Asia/Shanghai` | 当前时间注入与记忆记录时间展示的 IANA 时区（`time_utils` 解析并校验） |
 | `LOG_LEVEL` | `INFO` | 日志级别 |
 | `WEB_HOST` | `127.0.0.1` | Web 服务监听地址（`--host` 可覆盖） |
 | `WEB_PORT` | `8000` | Web 服务监听端口（`--port` 可覆盖） |
@@ -391,8 +397,8 @@ sequenceDiagram
 
 `POST /api/sessions/{id}/search` 强制绑定当前会话的 `user_id`（跨用户不可见），调用与工具相同的 `MemoryManager.search_recollection` / `search_archive`：
 
-- `layer=recollection`：`results[]` 字段 `memory_id/summary/turn_start/turn_end/session_id/created_at/score`。
-- `layer=archive`：`results[]` 字段 `memory_id/role/content/turn_index/session_id/created_at/score`。
+- `layer=recollection`：`results[]` 字段 `memory_id/summary/turn_start/turn_end/session_id/created_at/created_at_text/score`。
+- `layer=archive`：`results[]` 字段 `memory_id/role/content/turn_index/session_id/created_at/created_at_text/score`。
 - 空白 query → `400`；未知会话 → `404`；非法 layer / top_k 越界 → `422`；Milvus/Embedding 异常 → `500`。
 
 ### 11.5 前端（`web/`）
@@ -401,7 +407,7 @@ sequenceDiagram
 - 欢迎页：加载 `/api/health` 展示 `provider · LLM_MODEL · EMBEDDING_MODEL`；输入 `user_id` 调用 `POST /api/sessions` 进入工作台。
 - 流式消费：`fetch(..., {method:"POST"}).body.getReader()` + `TextDecoder`，按 `\n\n` 切分 SSE 块；`status/tool_start/tool_end/final/done/error` 分别更新思考状态、记忆 trace chip（分层配色 + spinner）、最终回答、侧栏画像/窗口进度/消息 meta、错误气泡。
 - Markdown 渲染：`renderMarkdown` 先 `escapeHtml`，再解析 fenced code / inline code / bold / headings / 列表 / 表格（生成 DOM 时使用 `textContent` 写入动态文本），不执行模型输出中的原始 HTML，防 XSS。
-- 侧栏：人物画像按 summary + preferences/background/goals/traits/facts/notes 结构化展示；回溯窗口进度条（进度来自 `window_progress/window_size`）；检索面板调用 `/search` 并在返回后平滑滚动到结果；`结束会话并回写 PG` 经 `confirm` 确认后调用 `/end`，展示回写结果并把输入区切换为「已结束」提示；`新建会话` 调用 `POST /api/sessions`（后端自动收尾旧会话）。
+- 侧栏：人物画像按 summary + preferences/background/goals/traits/facts/notes 结构化展示；回溯窗口进度条（进度来自 `window_progress/window_size`）；检索面板调用 `/search` 并在返回后平滑滚动到结果（每条结果展示 `记录时间：created_at_text`）；`结束会话并回写 PG` 经 `confirm` 确认后调用 `/end`，展示回写结果并把输入区切换为「已结束」提示；`新建会话` 调用 `POST /api/sessions`（后端自动收尾旧会话）。
 - 响应式：`> 960px` 双栏工作台；`<= 960px` 侧栏变为固定抽屉（`#menu-btn` 打开，遮罩 / Esc 关闭）；欢迎页 `<= 720px` 单列布局。
 
 ### 11.6 opencode 网关接入要点

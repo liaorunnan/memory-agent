@@ -30,6 +30,7 @@ from .models import (
 )
 from .stores.base import CoreStore, VectorStore, WorkingStore
 from .summarizer import Summarizer
+from .time_utils import DEFAULT_TIMEZONE_NAME, normalize_timezone_name
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +88,7 @@ class MemoryManager:
         summary_on_end: bool = True,
         core_ttl_seconds: int = 86400,
         session_ttl_seconds: int = 86400,
+        timezone_name: str = DEFAULT_TIMEZONE_NAME,
     ) -> None:
         if recollection_window < 1:
             raise ValueError("recollection_window 必须大于等于 1")
@@ -101,6 +103,7 @@ class MemoryManager:
         self.summary_on_end = bool(summary_on_end)
         self.core_ttl_seconds = int(core_ttl_seconds)
         self.session_ttl_seconds = int(session_ttl_seconds)
+        self.timezone_name = normalize_timezone_name(timezone_name)
         self._closed = False
 
     # ------------------------------------------------------------ lifecycle

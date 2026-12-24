@@ -64,11 +64,12 @@ def build_manager(settings: Settings, *, summarize_llm: ChatLLM | None = None) -
             archive_collection=settings.archive_collection,
         ),
         embedder=embedder,
-        summarizer=LLMSummarizer(chat_for_summary),
+        summarizer=LLMSummarizer(chat_for_summary, timezone_name=settings.memory_timezone),
         recollection_window=settings.recollection_window,
         summary_on_end=settings.summary_on_end,
         core_ttl_seconds=settings.core_ttl_seconds,
         session_ttl_seconds=settings.session_ttl_seconds,
+        timezone_name=settings.memory_timezone,
     )
     try:
         manager.init_schema()
@@ -86,4 +87,5 @@ def build_agent(settings: Settings) -> MemoryAgent:
         chat,
         max_tool_rounds=settings.agent_max_tool_rounds,
         history_max_turns=settings.agent_history_max_turns,
+        timezone_name=settings.memory_timezone,
     )

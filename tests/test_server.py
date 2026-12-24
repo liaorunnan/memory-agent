@@ -162,6 +162,10 @@ def test_stream_chat_tool_events_persona_search_and_end(web: SimpleNamespace) ->
     assert found_data["count"] >= 1
     assert all(item["score"] >= 0 for item in found_data["results"])
     assert any("上海做后端" in item["content"] for item in found_data["results"])
+    assert all(
+        "created_at_text" in item and "+08:00（周" in item["created_at_text"]
+        for item in found_data["results"]
+    )
 
     empty = client.post(
         f"/api/sessions/{sid}/search", json={"layer": "recollection", "query": "上海"}
@@ -228,6 +232,7 @@ def test_non_stream_chat_five_turns_trigger_recollection_and_search(web: SimpleN
     item = payload["results"][0]
     assert item["turn_start"] == 1 and item["turn_end"] == 5
     assert item["summary"]
+    assert "+08:00（周" in item["created_at_text"]
 
     assert client.post("/api/sessions/no-such/chat", json={"message": "hi"}).status_code == 404
 

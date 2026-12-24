@@ -9,8 +9,8 @@
 | 记忆层 | 内容 | 存储 | 读写时机 |
 |--------|------|------|----------|
 | **核心记忆** | 人物画像（结构化 JSON：摘要 / 性格 / 偏好 / 背景 / 目标 / 事实 / 备注） | PostgreSQL `core_memory` 持久化；Redis 作会话工作副本 | 会话开始：PG → Redis（覆盖旧缓存）；每轮对话：画像完整注入 system prompt；对话中：Agent 用 `core_memory_update` 只改 Redis；会话结束：有变更才回写 PG（version + 1），随后清理工作副本 |
-| **回溯记忆** | 阶段摘要：把「上一轮总结 + 最近 5 轮对话」交给 LLM 压缩 | Milvus `recollection_memory`（向量化） | 每积累 5 轮自动生成一条并写入 Milvus；会话结束时若还有不足 5 轮的剩余对话，按 `SUMMARY_ON_END` 做收尾总结 |
-| **归档记忆** | 完整逐轮对话：每轮 user / assistant 各存一条，保留原话 | Milvus `archive_memory`（向量化） | 每轮对话结束后自动写入（确定性 ID + upsert 幂等） |
+| **回溯记忆** | 阶段摘要：把「上一轮总结 + 最近 5 轮对话（带说话时间）」交给 LLM 压缩，相对日期改写为绝对日期 | Milvus `recollection_memory`（向量化） | 每积累 5 轮自动生成一条并写入 Milvus；会话结束时若还有不足 5 轮的剩余对话，按 `SUMMARY_ON_END` 做收尾总结 |
+| **归档记忆** | 完整逐轮对话：每轮 user / assistant 各存一条，保留原话 + 记录时间 | Milvus `archive_memory`（向量化） | 每轮对话结束后自动写入（确定性 ID + upsert 幂等） |
 
 ## 架构总览
 
@@ -44,6 +44,16 @@ flowchart TD
 
 每轮对话的 user / assistant 消息分别作为独立记录写入 Milvus 并各自向量化；记录 ID 固定为 `{session_id}:{turn_index:04d}:{role}`，使用 upsert 写入，网络重试或同轮重放不会产生重复数据。单条消息超过 12000 字符会截断并记录日志（Milvus 单行/字段限制保护）。
 
+### 时间锚定：相对时间如何不失真？
+
+「我下周去打羽毛球」中的「下周」会随日期推移失效，本项目在三层记忆上都做了时间锚定（时区由 `MEMORY_TIMEZONE` 配置，默认 `Asia/Shanghai`）：
+
+- **当前时间注入**：每次重建 system prompt 都会注入当前本地时间与星期（如 `现在时间：2026-12-24 09:32:53 +08:00（周四）`），模型以它为基准理解当轮消息中的「今天 / 明天 / 下周」。
+- **核心记忆改写**：提示词与 `core_memory_update` 工具说明要求把时间安排写成绝对日期或日期范围（如 `计划 2026-12-28 至 2027-01-03（2026-12-24 提到的“下周”）去打羽毛球`），不保留会过期的相对说法。
+- **回溯总结改写**：总结输入为每轮标注说话时间（`### 第 1 轮（说话时间：2026-12-24 ...）`）；总结提示词要求把原文/上一轮总结里的相对时间换算为绝对日期或明确日期范围，已有的绝对日期保持不变。
+- **归档保留原话 + 可读时间**：归档记忆不改写用户原话（保证可精确引用），但每条记录带 Unix 秒时间戳；`recollection_search` / `archive_search` 工具结果与 `/search` 接口都返回人类可读的 `created_at_text`（含时区与星期）和 `time_note`。模型解读旧原话/旧总结中的相对时间时，必须以**该条记录自己的 `created_at_text`** 换算，不能按当前时间理解。
+- **实测**：2026-11-19 存入「我下周去爬黄山」（总结只写「下周」），2026-12-24 提问时模型按记录时间答出 `2026-11-23 至 2026-11-29`；当天说的「下周去打羽毛球」在画像与总结中改写为 `2026-12-28 至 2027-01-03`。
+
 ## 统一封装：MemoryManager
 
 所有三层记忆的增删改查与会话生命周期都封装在 `src/memory_agent/memory_manager.py` 的 `MemoryManager`：
@@ -65,10 +75,10 @@ Agent 携带 7 个 function calling 工具，在对话中自动读写记忆：
 |------|------|------|
 | `core_memory_get` | 查 | 查看 Redis 人物画像工作副本（画像本身每轮已注入上下文，通常无需主动调用） |
 | `core_memory_update` | 改 | 增量更新画像：`summary` 覆盖摘要，`append` / `remove` / `replace` 操作列表字段；只写 Redis，会话结束回写 PG |
-| `recollection_search` | 查 | 语义检索历史回溯摘要（回答「我们之前聊过什么」优先用） |
+| `recollection_search` | 查 | 语义检索历史回溯摘要（回答「我们之前聊过什么」优先用）；结果带可读记录时间 `created_at_text` |
 | `recollection_save` | 增 | 手动补充一条回溯摘要（日常由系统每 5 轮自动总结） |
 | `recollection_delete` | 删 | 按 `memory_id` 删除回溯记忆（校验归属） |
-| `archive_search` | 查 | 语义检索完整对话原话，可按 `session_id` 限定会话 |
+| `archive_search` | 查 | 语义检索完整对话原话，可按 `session_id` 限定会话；结果带原话与 `created_at_text` 记录时间 |
 | `archive_delete` | 删 | 按 `memory_id` 删除归档消息（校验归属） |
 
 工具出错不会中断对话：`MemoryToolbox.dispatch()` 会把错误包装成 `{"error": "..."}` 回填给模型，让它自行纠正参数或换一种方式回答。
@@ -86,7 +96,7 @@ Agent 携带 7 个 function calling 工具，在对话中自动读写记忆：
 - **身份入口**：输入 `user_id` 开始会话；已有活跃会话可一键「新建会话」（后端自动收尾旧会话并回写人物画像）。
 - **流式对话**：`POST /api/sessions/{id}/chat/stream`（SSE）实时推送记忆工具活动与最终回答，前端渲染 Markdown（含表格、代码块、列表，全部先转义防 XSS）。
 - **记忆活动可视化**：气泡内按三层配色展示 `tool_start` / `tool_end` 记忆操作（如「更新人物画像 · 已写入 Redis 工作副本」「检索归档记忆 · 命中 3 条」），回答下方显示轮次、归档、回溯窗口进度与画像变化标签。
-- **侧栏记忆面板**：实时人物画像（Redis 工作副本）、对话轮次、回溯窗口进度条（如 2/5）、按层检索 Milvus（回溯摘要 / 归档原话，展示相似度、轮次与来源）、结束会话并回写 PG。
+- **侧栏记忆面板**：实时人物画像（Redis 工作副本）、对话轮次、回溯窗口进度条（如 2/5）、按层检索 Milvus（回溯摘要 / 归档原话，展示相似度、轮次、记录时间与来源）、结束会话并回写 PG。
 - **会话恢复**：刷新页面自动用 `session_id` 拉取快照恢复历史消息、画像与窗口进度（服务进程重启后活跃会话丢失，持久记忆仍在 PG/Redis/Milvus 中，可重新开始会话）。
 - **响应式**：桌面双栏布局，窄屏自动切换为可滑出的侧栏抽屉。
 
@@ -229,6 +239,8 @@ LLM_SESSION=ses_memory_agent_local   # 必填：opencode 网关要求请求头 x
 EMBEDDING_MODEL=qwen3-embedding-8b
 EMBEDDING_DIM=1024
 EMBEDDING_SEND_DIMENSIONS=true        # 网关支持 dimensions 参数，直接返回 1024 维
+
+MEMORY_TIMEZONE=Asia/Shanghai         # 当前时间注入与记忆记录时间展示的时区（IANA 名称）
 ```
 
 要点：
@@ -264,16 +276,16 @@ CLI 命令：`/persona` 查看当前 Redis 人物画像工作副本，`/help` �
 ## 测试
 
 ```bash
-# 单元 / 接口测试（内存假实现，不依赖外部服务）：34 passed, 1 skipped
+# 单元 / 接口测试（内存假实现，不依赖外部服务）：40 passed, 1 skipped
 pytest
 
-# 真实 PostgreSQL / Redis / Milvus 集成测试（需先 docker compose up -d --wait）：共 35 passed
+# 真实 PostgreSQL / Redis / Milvus 集成测试（需先 docker compose up -d --wait）：共 41 passed
 MEMORY_AGENT_RUN_INTEGRATION=1 pytest -q
 ```
 
-- 单元测试覆盖：人物画像补丁语义与渲染、会话生命周期与 PG 回写、每 5 轮回溯总结与跨窗口续写、剩余轮次收尾总结、Milvus 缓存失效兜底、三层 CRUD 与跨用户隔离、工具调用与错误回填、Agent 工具循环 / 工具轮数上限 / observer 事件、Web API（会话创建/恢复/自动收尾、SSE 事件顺序与内容、非流式对话、记忆检索、错误事件与会话可继续性）。
+- 单元测试覆盖：人物画像补丁语义与渲染、会话生命周期与 PG 回写、每 5 轮回溯总结与跨窗口续写、剩余轮次收尾总结、Milvus 缓存失效兜底、三层 CRUD 与跨用户隔离、工具调用与错误回填、Agent 工具循环 / 工具轮数上限 / observer 事件、Web API（会话创建/恢复/自动收尾、SSE 事件顺序与内容、非流式对话、记忆检索、错误事件与会话可继续性）、时间锚定（当前时间注入提示词、总结 prompt 携带每轮时间与绝对日期规则、工具/检索接口返回 `created_at_text`）。
 - 集成测试覆盖：真实 PG 建表/创建/回写；真实 Redis 工作副本、缓冲与清理；真实 Milvus 两个 collection 的建表、维度校验、upsert、标量过滤检索、最新回溯兜底、删除。
-- 真实 opencode 网关联调（`deepseek-v4.1-flash` 工具调用 + `qwen3-embedding-8b` 1024 维）与前端浏览器自动化验证结果记录在 `records/20261224-前端对话框与opencode接入.md`。
+- 真实 opencode 网关联调（`deepseek-v4.1-flash` 工具调用 + `qwen3-embedding-8b` 1024 维）、时间锚定实测（相对时间改写 + 旧记录按记录时间换算）与前端浏览器自动化验证结果记录在 `records/20261224-前端对话框与opencode接入.md`、`records/20261224-记忆时间锚定与相对时间改写.md`。
 
 ## 目录结构
 
@@ -297,7 +309,8 @@ memory-agent/
 ├── src/memory_agent/
 │   ├── config.py              # pydantic-settings 配置
 │   ├── models.py              # Persona / CoreMemory / RecollectionMemory / ArchiveMemory 等
-│   ├── prompts.py             # Agent 系统提示词 + 回溯总结提示词
+│   ├── time_utils.py          # 时区解析与本地时间格式化（created_at_text / 当前时间）
+│   ├── prompts.py             # Agent 系统提示词（含当前时间与时间规则）+ 回溯总结提示词
 │   ├── llm.py                 # OpenAI 兼容 chat + tool calling（支持 opencode session 头）
 │   ├── embeddings.py          # OpenAI 兼容 embeddings
 │   ├── summarizer.py          # LLMSummarizer
@@ -325,6 +338,7 @@ memory-agent/
 - **最新回溯兜底查询**：Redis 最近总结缓存丢失时从 Milvus 拉取该用户至多 16384 条回溯记忆并按 `(created_at, id)` 取最新；回溯记忆量极大时应改为独立索引/指针方案。
 - **LLM 调用失败**：工具轮数超过 `AGENT_MAX_TOOL_ROUNDS` 或 LLM 返回空回复会抛 `AgentLoopError`，本轮不会归档；Web 端通过 SSE `error` 事件展示错误，会话仍可继续下一条消息。
 - **归档新增由系统自动完成**：为避免 Agent 重复写或篡改原话，工具集没有暴露 `archive_append` / `archive_update`；如确需人工修正，可调用 `MemoryManager.update_archive` / `append_archive`。
+- **时间锚定是提示词级改写，不是存储层强制归一化**：核心记忆条目本身不带逐条时间戳，历史旧画像/旧总结也不会被批量重写；模型写入新时间安排时输出绝对日期，旧记录则靠每条记录的 `created_at_text` 在检索时换算。归档保留原话不改写。若要 100% 确定性归一化，可在写入侧增加专用日期解析器/规则层。
 
 ## 档案与安全
 

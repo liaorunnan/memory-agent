@@ -23,6 +23,7 @@ from .agent import AgentSession, MemoryAgent
 from .bootstrap import build_agent
 from .config import Settings
 from .exceptions import MemoryAgentError, SessionNotFoundError
+from .time_utils import format_timestamp
 
 logger = logging.getLogger(__name__)
 
@@ -466,6 +467,7 @@ def create_app(
             raise HTTPException(status_code=400, detail="检索内容不能为空")
         user_id = active.agent_session.user_id
         manager = agent.manager
+        tz_name = getattr(manager, "timezone_name", None)
         try:
             if payload.layer == "recollection":
                 hits = await run_in_threadpool(
@@ -479,6 +481,7 @@ def create_app(
                         "turn_end": hit.memory.turn_end,
                         "session_id": hit.memory.session_id,
                         "created_at": hit.memory.created_at,
+                        "created_at_text": format_timestamp(hit.memory.created_at, tz_name),
                         "score": round(hit.score, 4),
                     }
                     for hit in hits
@@ -495,6 +498,7 @@ def create_app(
                         "turn_index": hit.memory.turn_index,
                         "session_id": hit.memory.session_id,
                         "created_at": hit.memory.created_at,
+                        "created_at_text": format_timestamp(hit.memory.created_at, tz_name),
                         "score": round(hit.score, 4),
                     }
                     for hit in archive_hits

@@ -918,7 +918,10 @@
       const text = document.createElement("p");
       text.className = "search-result-text";
       text.textContent = data.layer === "recollection" ? item.summary : item.content;
-      card.append(head, text);
+      const time = document.createElement("p");
+      time.className = "search-result-meta";
+      time.textContent = `记录时间：${item.created_at_text || "未知"}`;
+      card.append(head, time, text);
       container.appendChild(card);
     }
     window.requestAnimationFrame(() => {

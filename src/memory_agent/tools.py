@@ -7,8 +7,13 @@ from typing import Any
 from .exceptions import MemoryAgentError
 from .memory_manager import MemoryManager
 from .models import PERSONA_LIST_FIELDS
+from .time_utils import format_timestamp
 
 TOOL_CONTENT_MAX_CHARS = 1200
+TIME_NOTE = (
+    "created_at_text 为该条记录发生/生成的本地时间与星期；原文或摘要中的相对时间"
+    "（今天/明天/下周等）必须按该条记录的 created_at_text 换算为绝对日期，不能按当前时间理解。"
+)
 
 
 def _list_map_schema(description: str) -> dict[str, Any]:
@@ -40,6 +45,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                 "更新当前用户的人物画像（核心记忆）。只写入 Redis 工作副本，会话结束时系统自动回写 PostgreSQL。"
                 "可只传需要变更的部分：summary 覆盖摘要；append/remove/replace 按键操作列表字段；"
                 "执行顺序为 replace -> remove -> append。只记录长期稳定的信息。"
+                "涉及时间安排时必须写成绝对日期或日期范围（YYYY-MM-DD），不要写「下周」「明天」等会失真的相对表达。"
             ),
             "parameters": {
                 "type": "object",
@@ -66,7 +72,11 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "recollection_search",
-            "description": "语义检索用户的历史回溯记忆（每 5 轮对话生成的阶段摘要）。当用户提到过去聊过的内容时优先调用。",
+            "description": (
+                "语义检索用户的历史回溯记忆（每 5 轮对话生成的阶段摘要）。当用户提到过去聊过的内容时优先调用。"
+                "每条结果带 created_at_text（该摘要生成的本地时间与星期）；摘要中若仍出现相对时间，"
+                "必须按该条记录的 created_at_text 换算，不能按当前时间理解。"
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -90,7 +100,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
             "name": "recollection_save",
             "description": (
                 "手动保存一条回溯记忆摘要到 Milvus。通常无需调用（系统每 5 轮自动总结）；"
-                "仅在用户明确要求记录阶段性结论或补充摘要时使用。"
+                "仅在用户明确要求记录阶段性结论或补充摘要时使用。摘要中的时间必须使用绝对日期或日期范围（YYYY-MM-DD）。"
             ),
             "parameters": {
                 "type": "object",
@@ -121,7 +131,11 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "archive_search",
-            "description": "语义检索用户的归档记忆（完整逐轮对话原话，user/assistant 每条消息单独向量化）。当回溯摘要不够精确或需要引用原话时使用。",
+            "description": (
+                "语义检索用户的归档记忆（完整逐轮对话原话，user/assistant 每条消息单独向量化）。"
+                "当回溯摘要不够精确或需要引用原话时使用。每条结果带 created_at_text（原话发出的本地时间与星期）；"
+                "原话中的今天/明天/下周等相对时间必须按该条记录的 created_at_text 换算成绝对日期。"
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -291,9 +305,11 @@ class MemoryToolbox:
         query = self._require_str(args, "query")
         top_k = self._int_arg(args, "top_k", 3)
         hits = self.manager.search_recollection(self.user_id, query, top_k=top_k)
+        tz_name = getattr(self.manager, "timezone_name", None)
         return {
             "query": query,
             "count": len(hits),
+            "time_note": TIME_NOTE,
             "results": [
                 {
                     "memory_id": hit.memory.id,
@@ -302,6 +318,7 @@ class MemoryToolbox:
                     "turn_end": hit.memory.turn_end,
                     "session_id": hit.memory.session_id,
                     "created_at": hit.memory.created_at,
+                    "created_at_text": format_timestamp(hit.memory.created_at, tz_name),
                     "score": round(hit.score, 4),
                 }
                 for hit in hits
@@ -326,6 +343,10 @@ class MemoryToolbox:
             "turn_start": memory.turn_start,
             "turn_end": memory.turn_end,
             "summary": memory.summary,
+            "created_at": memory.created_at,
+            "created_at_text": format_timestamp(
+                memory.created_at, getattr(self.manager, "timezone_name", None)
+            ),
             "note": "已向量化写入 Milvus 回溯记忆；后续自动总结会以此为上一轮总结",
         }
 
@@ -339,6 +360,7 @@ class MemoryToolbox:
         top_k = self._int_arg(args, "top_k", 5)
         session_id = self._optional_str(args, "session_id")
         hits = self.manager.search_archive(self.user_id, query, top_k=top_k, session_id=session_id)
+        tz_name = getattr(self.manager, "timezone_name", None)
         results: list[dict[str, Any]] = []
         for hit in hits:
             content, truncated = _clip(hit.memory.content)
@@ -351,10 +373,11 @@ class MemoryToolbox:
                     "turn_index": hit.memory.turn_index,
                     "session_id": hit.memory.session_id,
                     "created_at": hit.memory.created_at,
+                    "created_at_text": format_timestamp(hit.memory.created_at, tz_name),
                     "score": round(hit.score, 4),
                 }
             )
-        return {"query": query, "count": len(results), "results": results}
+        return {"query": query, "count": len(results), "time_note": TIME_NOTE, "results": results}
 
     def _tool_archive_delete(self, args: dict[str, Any]) -> dict[str, Any]:
         memory_id = self._require_str(args, "memory_id")
