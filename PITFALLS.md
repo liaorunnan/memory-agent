@@ -36,3 +36,10 @@
 - **原因**：本机 Docker Desktop 配置了 Registry Mirror（`xuanyuan.run`），BuildKit 解析外部 Dockerfile 前端镜像 `docker/dockerfile:1` 时走镜像站返回 401；而基础镜像 `python:3.12-slim` 在同一镜像站可正常 pull（单独 `docker pull python:3.12-slim` 成功），并非基础镜像问题。
 - **解决**：删除 Dockerfile 第一行 `# syntax=docker/dockerfile:1`（本 Dockerfile 未使用依赖新 frontend 的语法），由内置 BuildKit 直接解析；重新 `docker compose up -d --build --wait` 构建通过。
 - **预防**：在带镜像站/内网代理的 Docker 环境里不要无必要声明 `# syntax=docker/dockerfile:...` 外部前端；遇到构建首步 `resolve image config for docker-image://docker/dockerfile` 失败先查镜像站对 frontend 的拉取能力，不要误判为基础镜像或网络整体不可用。
+
+## P-006 运行时直接 import 的 httpx 仅在 dev extras 导致 Docker 镜像启动失败（2026-12-24）
+
+- **现象**：本地测试与 venv 正常（已装 httpx）；重建 Docker 镜像后 `memory-agent-app` 反复重启、health 失败，容器日志为 `ModuleNotFoundError: No module named 'httpx'`（`embeddings.py` / `llm.py` 顶层 `import httpx`）。
+- **原因**：`Dockerfile` 只安装运行时依赖（不装 `[dev]`）；此前 `httpx` 只列在 `[project.optional-dependencies].dev`（原作为测试/客户端传递依赖），新增直接 `import httpx` 配置长连接池后成为运行时硬依赖。
+- **解决**：将 `httpx>=0.27.0` 移入 `[project].dependencies`，重新 `docker compose up -d --build --wait app` 后恢复 healthy。
+- **预防**：任何源码顶层新增 import 的第三方库必须列入运行时 `dependencies`；本地 venv 通过不代表镜像有，改动依赖后要重建镜像并用容器冒烟验证（不能只跑单测）。

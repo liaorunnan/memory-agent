@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
 from .exceptions import AgentLoopError
 from .ingestion import BackgroundIngestor
-from .llm import ChatLLM
+from .llm import ChatLLM, ToolCall
 from .memory_manager import MemoryManager
 from .models import SessionEndResult, SessionStartResult, now_ts
 from .prompts import build_agent_system_prompt
@@ -17,6 +19,20 @@ from .tools import MemoryToolbox
 logger = logging.getLogger(__name__)
 
 EventObserver = Callable[[dict[str, Any]], None]
+
+# 写入型工具：模型可以先给出完整回答、在同一响应末尾附上工具调用，无需再等待第二次 LLM 生成
+POST_ANSWER_WRITE_TOOLS = frozenset({"core_memory_update"})
+# 只读工具：同一轮出现多个只读调用时可并行执行（无写入依赖）
+READ_ONLY_TOOLS = frozenset({"core_memory_get", "recollection_search", "archive_search"})
+
+
+def _tool_result_ok(raw: str) -> bool:
+    """工具返回 JSON 是否成功（MemoryToolbox 以 {"error": ...} 表示失败）。"""
+    try:
+        payload = json.loads(raw)
+    except (TypeError, ValueError):
+        return True
+    return not (isinstance(payload, dict) and payload.get("error"))
 
 
 def _notify(observer: EventObserver | None, event: dict[str, Any]) -> None:
@@ -132,6 +148,8 @@ class MemoryAgent:
                 response = self.llm.chat(messages, tools=toolbox.schemas())
 
             if response.tool_calls and round_index < self.max_tool_rounds:
+                content_text = (response.content or "").strip()
+                calls = list(response.tool_calls)
                 messages.append(
                     {
                         "role": "assistant",
@@ -142,25 +160,12 @@ class MemoryAgent:
                                 "type": "function",
                                 "function": {"name": call.name, "arguments": call.arguments},
                             }
-                            for call in response.tool_calls
+                            for call in calls
                         ],
                     }
                 )
-                for call in response.tool_calls:
-                    _notify(
-                        observer,
-                        {"type": "tool_call", "name": call.name, "arguments": call.arguments},
-                    )
-                    result = toolbox.dispatch(call.name, call.arguments)
-                    _notify(
-                        observer,
-                        {
-                            "type": "tool_result",
-                            "name": call.name,
-                            "arguments": call.arguments,
-                            "result": result,
-                        },
-                    )
+                results = self._execute_tool_calls(calls, toolbox, observer)
+                for call, result in zip(calls, results, strict=True):
                     messages.append(
                         {
                             "role": "tool",
@@ -170,6 +175,16 @@ class MemoryAgent:
                     )
                 # 工具可能更新了人物画像：刷新 system prompt，确保下一轮 LLM 看到最新画像
                 messages[0] = self._build_system_message(session)
+
+                # 快速路径：模型已在同一响应里先完整作答、只附带写入型工具（无需读取工具结果），
+                # 直接以该回答收尾，省掉一次 LLM 往返；写入失败时回退正常循环，让模型看到错误再处理。
+                if (
+                    content_text
+                    and all(call.name in POST_ANSWER_WRITE_TOOLS for call in calls)
+                    and all(_tool_result_ok(result) for result in results)
+                ):
+                    final_answer = content_text
+                    break
                 continue
 
             content = (response.content or "").strip()
@@ -210,12 +225,66 @@ class MemoryAgent:
 
         return final_answer
 
+    def _execute_tool_calls(
+        self,
+        calls: list[ToolCall],
+        toolbox: MemoryToolbox,
+        observer: EventObserver | None,
+    ) -> list[str]:
+        """执行本轮工具调用并广播事件；同一轮多个只读工具时并行，其余串行。结果顺序与 calls 对齐。"""
+        if len(calls) > 1 and all(call.name in READ_ONLY_TOOLS for call in calls):
+            for call in calls:
+                _notify(observer, {"type": "tool_call", "name": call.name, "arguments": call.arguments})
+            with ThreadPoolExecutor(
+                max_workers=min(len(calls), 4), thread_name_prefix="memory-tool"
+            ) as pool:
+                results = list(
+                    pool.map(lambda call: toolbox.dispatch(call.name, call.arguments), calls)
+                )
+            for call, result in zip(calls, results, strict=True):
+                _notify(
+                    observer,
+                    {
+                        "type": "tool_result",
+                        "name": call.name,
+                        "arguments": call.arguments,
+                        "result": result,
+                    },
+                )
+            return results
+
+        results = []
+        for call in calls:
+            _notify(observer, {"type": "tool_call", "name": call.name, "arguments": call.arguments})
+            result = toolbox.dispatch(call.name, call.arguments)
+            _notify(
+                observer,
+                {
+                    "type": "tool_result",
+                    "name": call.name,
+                    "arguments": call.arguments,
+                    "result": result,
+                },
+            )
+            results.append(result)
+        return results
+
     def wait_for_memory(self, session_id: str | None = None, timeout: float | None = None) -> None:
         """等待后台记忆录入完成（测试 / 命令行 / 收尾使用；对话主流程不调用）。"""
         if session_id is None:
             self.ingestor.wait_all(timeout=timeout)
         else:
             self.ingestor.wait_session(session_id, timeout=timeout)
+
+    def warmup(self) -> None:
+        """预热模型与向量化客户端到网关的连接（服务启动后台线程调用；失败忽略）。"""
+        for client in (self.llm, getattr(self.manager, "embedder", None)):
+            warm = getattr(client, "warmup", None)
+            if callable(warm):
+                try:
+                    warm()
+                except Exception:  # pragma: no cover - 预热失败不影响服务
+                    logger.debug("连接预热失败", exc_info=True)
 
     def end_session(self, session: AgentSession) -> SessionEndResult:
         # 收尾前先等该会话全部后台录入落盘（归档、缓冲推进、窗口总结），再回写画像并清理

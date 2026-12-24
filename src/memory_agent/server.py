@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import sys
+import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -392,6 +393,11 @@ def create_app(
                 def worker() -> None:
                     try:
                         reply = agent.chat(active.agent_session, message, observer)
+                        # 先发送最终回答（前端立刻结束流式光标），再构建并发送会话快照
+                        loop.call_soon_threadsafe(
+                            queue.put_nowait,
+                            {"type": "__final__", "content": reply},
+                        )
                         snapshot = build_session_payload(
                             agent,
                             active.agent_session,
@@ -399,7 +405,7 @@ def create_app(
                         )
                         loop.call_soon_threadsafe(
                             queue.put_nowait,
-                            {"type": "__final__", "content": reply, "snapshot": snapshot},
+                            {"type": "__done__", "snapshot": snapshot},
                         )
                     except Exception as exc:  # noqa: BLE001 - 错误转成 SSE error 事件返回前端
                         logger.exception("chat_stream 处理失败")
@@ -420,8 +426,9 @@ def create_app(
                             break
                         event_type = event.get("type")
                         if event_type == "__final__":
-                            snapshot = event["snapshot"]
                             yield _sse("final", {"content": event["content"]})
+                        elif event_type == "__done__":
+                            snapshot = event["snapshot"]
                             yield _sse(
                                 "done",
                                 {
@@ -578,6 +585,8 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         print(f"[启动失败] {exc}", file=sys.stderr)
         return 1
+    # 后台预热到网关的连接（GET /models，不消耗推理配额），降低首个对话请求的握手耗时
+    threading.Thread(target=agent.warmup, name="memory-agent-warmup", daemon=True).start()
     app = create_app(agent=agent, settings=settings, close_agent_on_shutdown=True)
     display_host = "127.0.0.1" if args.host in ("0.0.0.0", "::") else args.host
     print(f"MemoryAgent Web 已启动：http://{display_host}:{args.port} （Ctrl+C 停止）", flush=True)

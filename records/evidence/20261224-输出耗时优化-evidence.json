@@ -1,0 +1,872 @@
+{
+  "date": "2026-12-24",
+  "user_id": "opt_live_105703",
+  "base_url": "http://127.0.0.1:8000",
+  "started_at": "2026-12-24T10:57:03",
+  "turns": [
+    {
+      "message": "你好，我叫周岚，在成都做数据分析，回答请尽量简洁，需要对比时请用表格。",
+      "first_delta_t": 1.998,
+      "final_t": 4.515,
+      "done_t": 4.516,
+      "delta_count": 5,
+      "delta_join_equals_final": true,
+      "reply": "你好，周岚！我记住了：你在成都做数据分析，是我接下来交流时要用的背景。以后我会尽量简洁作答，遇到对比场景用表格呈现。\n\n有什么想聊的或需要我帮忙的？",
+      "tool_starts": [
+        {
+          "t": 4.511,
+          "name": "core_memory_update",
+          "label": "更新人物画像",
+          "layer": "core",
+          "detail": "摘要：周岚，成都的数据分析师；交流偏好简洁，需要对比时用表格。"
+        }
+      ],
+      "tool_ends": [
+        {
+          "t": 4.514,
+          "name": "core_memory_update",
+          "label": "更新人物画像",
+          "layer": "core",
+          "ok": true,
+          "summary": "已写入 Redis 工作副本",
+          "detail": "摘要：周岚，成都的数据分析师；交流偏好简洁，需要对比时用表格。"
+        }
+      ],
+      "done": {
+        "turn_index": 1,
+        "turn_count": 1,
+        "window_progress": 0,
+        "window_size": 5,
+        "memory_pending": 1,
+        "memory_async": true,
+        "core_version": 1,
+        "persona": {
+          "summary": "周岚，成都的数据分析师；交流偏好简洁，需要对比时用表格。",
+          "traits": [],
+          "preferences": [
+            "回答尽量简洁",
+            "需要对比时用表格呈现"
+          ],
+          "background": [
+            "姓名周岚，在成都从事数据分析工作"
+          ],
+          "goals": [],
+          "facts": [],
+          "notes": []
+        }
+      },
+      "events_tail": [
+        [
+          "delta",
+          2.073
+        ],
+        [
+          "delta",
+          2.229
+        ],
+        [
+          "delta",
+          2.33
+        ],
+        [
+          "delta",
+          2.424
+        ],
+        [
+          "tool_start",
+          4.511
+        ],
+        [
+          "tool_end",
+          4.514
+        ],
+        [
+          "final",
+          4.515
+        ],
+        [
+          "done",
+          4.516
+        ]
+      ],
+      "stream_tail_s": 2.517
+    },
+    {
+      "message": "另外帮我记住：我每周三晚上有英语课，目标是明年转岗大模型应用工程师。",
+      "first_delta_t": 2.474,
+      "final_t": 3.251,
+      "done_t": 3.253,
+      "delta_count": 4,
+      "delta_join_equals_final": true,
+      "reply": "记好了：\n\n- **固定安排**：每周三晚上上英语课（长期）\n- **目标**：2027 年转岗成为大模型应用工程师",
+      "tool_starts": [
+        {
+          "t": 3.248,
+          "name": "core_memory_update",
+          "label": "更新人物画像",
+          "layer": "core",
+          "detail": "append"
+        }
+      ],
+      "tool_ends": [
+        {
+          "t": 3.25,
+          "name": "core_memory_update",
+          "label": "更新人物画像",
+          "layer": "core",
+          "ok": true,
+          "summary": "已写入 Redis 工作副本",
+          "detail": "append"
+        }
+      ],
+      "done": {
+        "turn_index": 2,
+        "turn_count": 2,
+        "window_progress": 1,
+        "window_size": 5,
+        "memory_pending": 1,
+        "memory_async": true,
+        "core_version": 1,
+        "persona": {
+          "summary": "周岚，成都的数据分析师；交流偏好简洁，需要对比时用表格。",
+          "traits": [],
+          "preferences": [
+            "回答尽量简洁",
+            "需要对比时用表格呈现"
+          ],
+          "background": [
+            "姓名周岚，在成都从事数据分析工作"
+          ],
+          "goals": [
+            "2027 年内完成转岗，目标是成为大模型应用工程师"
+          ],
+          "facts": [
+            "每周三晚上固定上英语课（2026-12-24 提到，长期安排）"
+          ],
+          "notes": []
+        }
+      },
+      "events_tail": [
+        [
+          "delta",
+          2.474
+        ],
+        [
+          "delta",
+          2.55
+        ],
+        [
+          "delta",
+          2.646
+        ],
+        [
+          "delta",
+          2.725
+        ],
+        [
+          "tool_start",
+          3.248
+        ],
+        [
+          "tool_end",
+          3.25
+        ],
+        [
+          "final",
+          3.251
+        ],
+        [
+          "done",
+          3.253
+        ]
+      ],
+      "stream_tail_s": 0.777
+    },
+    {
+      "message": "请用约400字分点介绍南京的历史与美食，语言简洁。这是纯知识问答，不需要调用记忆工具。",
+      "first_delta_t": 2.098,
+      "final_t": 5.478,
+      "done_t": 5.48,
+      "delta_count": 36,
+      "delta_join_equals_final": true,
+      "reply": "**南京：历史与美食**\n\n**历史**\n1. 六朝古都：东吴、东晋、宋、齐、梁、陈先后在此建都，南京由此有了“六朝古都”之称；明初、太平天国及民国时期也曾在此定都，总计十朝。\n2. 建城史超 2500 年，古称金陵、建康、应天；明城墙保存至今，是世界现存规模最大的古代城墙。\n3. 近现代史厚重：1842 年《南京条约》在静海寺议定；1937 年南京大屠杀纪念馆铭记国难；1949 年后成为江苏省会。\n4. 文化地标密集：夫子庙、中山陵、明孝陵、总统府、南京博物院，名胜连成片，也保留了浓厚的文人气。\n\n**美食**\n1. 鸭子是绝对主角：盐水鸭、板鸭、烤鸭并称“鸭都三宝”；鸭血粉丝汤是街头必点。\n2. 金陵小吃：牛肉锅贴、小笼包、鸭油烧饼、糖芋苗、赤豆元宵；夫子庙一带较为集中。\n3. 特色菜式：美龄粥、松鼠桂鱼、炖生敲，甜咸平衡，偏清淡细腻。\n4. 出行建议：春秋两季逛城墙与湖景，搭配一顿盐水鸭配鸭血粉丝汤；小吃街更适合在傍晚慢慢吃。",
+      "tool_starts": [],
+      "tool_ends": [],
+      "done": {
+        "turn_index": 3,
+        "turn_count": 3,
+        "window_progress": 2,
+        "window_size": 5,
+        "memory_pending": 1,
+        "memory_async": true,
+        "core_version": 1,
+        "persona": {
+          "summary": "周岚，成都的数据分析师；交流偏好简洁，需要对比时用表格。",
+          "traits": [],
+          "preferences": [
+            "回答尽量简洁",
+            "需要对比时用表格呈现"
+          ],
+          "background": [
+            "姓名周岚，在成都从事数据分析工作"
+          ],
+          "goals": [
+            "2027 年内完成转岗，目标是成为大模型应用工程师"
+          ],
+          "facts": [
+            "每周三晚上固定上英语课（2026-12-24 提到，长期安排）"
+          ],
+          "notes": []
+        }
+      },
+      "events_tail": [
+        [
+          "delta",
+          5.039
+        ],
+        [
+          "delta",
+          5.097
+        ],
+        [
+          "delta",
+          5.197
+        ],
+        [
+          "delta",
+          5.302
+        ],
+        [
+          "delta",
+          5.441
+        ],
+        [
+          "delta",
+          5.46
+        ],
+        [
+          "final",
+          5.478
+        ],
+        [
+          "done",
+          5.48
+        ]
+      ],
+      "stream_tail_s": 3.38
+    },
+    {
+      "message": "我之前说过我每周三晚上有什么安排？请先查一下记忆再回答，回答尽量简洁。",
+      "first_delta_t": 4.97,
+      "final_t": 5.168,
+      "done_t": 5.169,
+      "delta_count": 4,
+      "delta_join_equals_final": true,
+      "reply": "你在 2026-12-24（周四）提到：每周三晚上有英语课，属长期固定安排。",
+      "tool_starts": [
+        {
+          "t": 2.387,
+          "name": "recollection_search",
+          "label": "检索回溯记忆",
+          "layer": "recollection",
+          "detail": "每周三晚上 安排 英语课"
+        },
+        {
+          "t": 2.388,
+          "name": "archive_search",
+          "label": "检索归档记忆",
+          "layer": "archive",
+          "detail": "每周三晚上 英语课"
+        }
+      ],
+      "tool_ends": [
+        {
+          "t": 3.659,
+          "name": "recollection_search",
+          "label": "检索回溯记忆",
+          "layer": "recollection",
+          "ok": true,
+          "summary": "命中 0 条",
+          "detail": "每周三晚上 安排 英语课"
+        },
+        {
+          "t": 3.659,
+          "name": "archive_search",
+          "label": "检索归档记忆",
+          "layer": "archive",
+          "ok": true,
+          "summary": "命中 5 条",
+          "detail": "每周三晚上 英语课"
+        }
+      ],
+      "done": {
+        "turn_index": 4,
+        "turn_count": 4,
+        "window_progress": 3,
+        "window_size": 5,
+        "memory_pending": 1,
+        "memory_async": true,
+        "core_version": 1,
+        "persona": {
+          "summary": "周岚，成都的数据分析师；交流偏好简洁，需要对比时用表格。",
+          "traits": [],
+          "preferences": [
+            "回答尽量简洁",
+            "需要对比时用表格呈现"
+          ],
+          "background": [
+            "姓名周岚，在成都从事数据分析工作"
+          ],
+          "goals": [
+            "2027 年内完成转岗，目标是成为大模型应用工程师"
+          ],
+          "facts": [
+            "每周三晚上固定上英语课（2026-12-24 提到，长期安排）"
+          ],
+          "notes": []
+        }
+      },
+      "events_tail": [
+        [
+          "tool_end",
+          3.659
+        ],
+        [
+          "status",
+          3.661
+        ],
+        [
+          "delta",
+          4.97
+        ],
+        [
+          "delta",
+          5.009
+        ],
+        [
+          "delta",
+          5.064
+        ],
+        [
+          "delta",
+          5.133
+        ],
+        [
+          "final",
+          5.168
+        ],
+        [
+          "done",
+          5.169
+        ]
+      ],
+      "stream_tail_s": 0.198
+    },
+    {
+      "message": "好的，谢谢。另外记住：我平时喜欢喝美式咖啡。",
+      "first_delta_t": 2.179,
+      "final_t": 2.503,
+      "done_t": 2.504,
+      "delta_count": 3,
+      "delta_join_equals_final": true,
+      "reply": "记好了：你平时喜欢喝美式咖啡，并已存入偏好。",
+      "tool_starts": [
+        {
+          "t": 2.5,
+          "name": "core_memory_update",
+          "label": "更新人物画像",
+          "layer": "core",
+          "detail": "append"
+        }
+      ],
+      "tool_ends": [
+        {
+          "t": 2.502,
+          "name": "core_memory_update",
+          "label": "更新人物画像",
+          "layer": "core",
+          "ok": true,
+          "summary": "已写入 Redis 工作副本",
+          "detail": "append"
+        }
+      ],
+      "done": {
+        "turn_index": 5,
+        "turn_count": 5,
+        "window_progress": 4,
+        "window_size": 5,
+        "memory_pending": 1,
+        "memory_async": true,
+        "core_version": 1,
+        "persona": {
+          "summary": "周岚，成都的数据分析师；交流偏好简洁，需要对比时用表格。",
+          "traits": [],
+          "preferences": [
+            "回答尽量简洁",
+            "需要对比时用表格呈现",
+            "平时喜欢喝美式咖啡"
+          ],
+          "background": [
+            "姓名周岚，在成都从事数据分析工作"
+          ],
+          "goals": [
+            "2027 年内完成转岗，目标是成为大模型应用工程师"
+          ],
+          "facts": [
+            "每周三晚上固定上英语课（2026-12-24 提到，长期安排）"
+          ],
+          "notes": []
+        }
+      },
+      "events_tail": [
+        [
+          "status",
+          0.004
+        ],
+        [
+          "delta",
+          2.179
+        ],
+        [
+          "delta",
+          2.226
+        ],
+        [
+          "delta",
+          2.276
+        ],
+        [
+          "tool_start",
+          2.5
+        ],
+        [
+          "tool_end",
+          2.502
+        ],
+        [
+          "final",
+          2.503
+        ],
+        [
+          "done",
+          2.504
+        ]
+      ],
+      "stream_tail_s": 0.324
+    }
+  ],
+  "checks": [
+    {
+      "name": "0. 健康检查 opencode + qwen3-embedding-8b + 1024维 + 窗口5",
+      "ok": true,
+      "detail": "{\"status\": \"ok\", \"provider\": \"opencode\", \"llm_model\": \"deepseek-v4.1-flash\", \"embedding_model\": \"qwen3-embedding-8b\", \"embedding_dim\": 1024, \"recollection_window\": 5}"
+    },
+    {
+      "name": "1. 新会话创建（空画像 core_version=1）",
+      "ok": true,
+      "detail": "e7ae1689826748feb4341e38001f2c4d"
+    },
+    {
+      "name": "2a. 第1轮 tool_start 含 core_memory_update 且成功",
+      "ok": true,
+      "detail": "{\"starts\": [\"core_memory_update\"], \"ends\": [{\"t\": 4.514, \"name\": \"core_memory_update\", \"label\": \"更新人物画像\", \"layer\": \"core\", \"ok\": true, \"summary\": \"已写入 Redis 工作副本\", \"detail\": \"摘要：周岚，成都的数据分析师；交流偏好简洁，需要对比时用表格。\"}]}"
+    },
+    {
+      "name": "2b. 第1轮「先回答再写画像」：首字早于工具开始（单次 LLM 往返）",
+      "ok": true,
+      "detail": "{\"first_delta\": 1.998, \"first_tool_start\": 4.511}"
+    },
+    {
+      "name": "2c. 第1轮画像已更新（done.persona 含 周岚/成都/数据分析）",
+      "ok": true,
+      "detail": "周岚，成都的数据分析师；交流偏好简洁，需要对比时用表格。"
+    },
+    {
+      "name": "2d. 第1轮所有 delta 拼接等于 final 且无错",
+      "ok": true,
+      "detail": "{\"reply_len\": 74}"
+    },
+    {
+      "name": "2e. 第1轮后台归档完成：memory_pending=0, turn_count=1, 窗口 1/5",
+      "ok": true,
+      "detail": "{\"wait_s\": 2.746, \"turn_count\": 1, \"progress\": 1}"
+    },
+    {
+      "name": "3a. 第2轮 tool_start 含 core_memory_update 且成功",
+      "ok": true,
+      "detail": "[{\"t\": 3.25, \"name\": \"core_memory_update\", \"label\": \"更新人物画像\", \"layer\": \"core\", \"ok\": true, \"summary\": \"已写入 Redis 工作副本\", \"detail\": \"append\"}]"
+    },
+    {
+      "name": "3b. 第2轮「先回答再写画像」：首字早于工具开始",
+      "ok": true,
+      "detail": "{\"first_delta\": 2.474, \"first_tool_start\": 3.248}"
+    },
+    {
+      "name": "3c. 第2轮画像包含英语课/目标（绝对或明确描述）",
+      "ok": true,
+      "detail": "{\"summary\": \"周岚，成都的数据分析师；交流偏好简洁，需要对比时用表格。\", \"traits\": [], \"preferences\": [\"回答尽量简洁\", \"需要对比时用表格呈现\"], \"background\": [\"姓名周岚，在成都从事数据分析工作\"], \"goals\": [\"2027 年内完成转岗，目标是成为大模型应用工程师\"], \"facts\": [\"每周三晚上固定上英语课（2026-12-24 提到，长期安排）\"], \"notes\": []}"
+    },
+    {
+      "name": "3d. 第2轮后台归档完成，窗口 2/5",
+      "ok": true,
+      "detail": "{\"wait_s\": 1.829, \"progress\": 2}"
+    },
+    {
+      "name": "4a. 第3轮纯知识问答未调用工具（长回答基线）",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "4b. 第3轮流式 delta 正常（多段且拼接一致）",
+      "ok": true,
+      "detail": "{\"deltas\": 36, \"len\": 422}"
+    },
+    {
+      "name": "4c. 第3轮后台归档完成，窗口 3/5",
+      "ok": true,
+      "detail": "{\"wait_s\": 1.83, \"progress\": 3}"
+    },
+    {
+      "name": "5a. 第4轮检索到英语课并正确回答",
+      "ok": true,
+      "detail": "{\"reply\": \"你在 2026-12-24（周四）提到：每周三晚上有英语课，属长期固定安排。\", \"tools\": [\"recollection_search\", \"archive_search\"]}"
+    },
+    {
+      "name": "5b. 第4轮检索工具均成功，且同轮多只读工具并行执行（所有 start 早于第一个 end）",
+      "ok": true,
+      "detail": "{\"starts\": [[2.387, \"recollection_search\"], [2.388, \"archive_search\"]], \"ends\": [[3.659, \"recollection_search\"], [3.659, \"archive_search\"]], \"parallel_applied\": true}"
+    },
+    {
+      "name": "5c. 第4轮后台归档完成，窗口 4/5",
+      "ok": true,
+      "detail": "{\"wait_s\": 1.83, \"progress\": 4}"
+    },
+    {
+      "name": "6a. 第5轮回复正常返回（快速路径，带画像更新或纯回复）",
+      "ok": true,
+      "detail": "{\"first_delta\": 2.179, \"final\": 2.503}"
+    },
+    {
+      "name": "6b. 第5轮后后台完成窗口总结：memory_pending=0, 窗口归零 0/5, turn_count=5",
+      "ok": true,
+      "detail": "{\"wait_s\": 6.697, \"turn_count\": 5, \"progress\": 0, \"memory_error\": null}"
+    },
+    {
+      "name": "6c. 第5轮最终画像含美式咖啡（若模型写入）",
+      "ok": true,
+      "detail": "{\"summary\": \"周岚，成都的数据分析师；交流偏好简洁，需要对比时用表格。\", \"traits\": [], \"preferences\": [\"回答尽量简洁\", \"需要对比时用表格呈现\", \"平时喜欢喝美式咖啡\"], \"background\": [\"姓名周岚，在成都从事数据分析工作\"], \"goals\": [\"2027 年内完成转岗，目标是成为大模型应用工程师\"], \"facts\": [\"每周三晚上固定上英语课（2026-12-24 提到，长期安排）\"], \"notes\": []}"
+    },
+    {
+      "name": "6d. 回溯记忆检索命中第1-5轮总结（含英语课/大模型等至少2个关键事实）",
+      "ok": true,
+      "detail": "{\"count\": 1, \"summary\": \"- 用户身份：周岚，在成都从事数据分析工作；要求回答尽量简洁，做对比时用表格。\\n- 长期安排：每周三晚上有英语课（2026-12-24 明确的长期固定安排）。\\n- 长期目标：2027 年转岗成为大模型应用工程师（2026-12-24 提出，当时口述为“明年”）。\\n- 个人偏好：平时喜欢喝美式咖啡（2026-12-24 告知）。\\n- 2026-12-24 曾有一次纯知识问答：约 400 字分点介绍南京历史与美食，用户说明无需调用记忆工具；已答复六朝古都、明城墙、《南京条约》、盐水鸭与鸭血粉丝汤等内容。\\n- 记忆使用情况：用户 2026-12-24 要求先查记忆再回答其周三晚安排，已准确复述英语课\"}"
+    },
+    {
+      "name": "6e. 归档记忆检索命中第2轮用户原话",
+      "ok": true,
+      "detail": "{\"count\": 3, \"top\": [[\"assistant\", 4, 0.8716], [\"user\", 2, 0.7308], [\"user\", 4, 0.6984]]}"
+    },
+    {
+      "name": "7a. 结束会话回写 PG 成功（persona_flushed, core_version>=2, turns=5）",
+      "ok": true,
+      "detail": "{\"session_id\": \"e7ae1689826748feb4341e38001f2c4d\", \"user_id\": \"opt_live_105703\", \"turns\": 5, \"persona_flushed\": true, \"core_version\": 2, \"final_recollection_id\": null}"
+    },
+    {
+      "name": "7b. 新会话从 PG 恢复画像与版本",
+      "ok": true,
+      "detail": "{\"core_version\": 2, \"summary\": \"周岚，成都的数据分析师；交流偏好简洁，需要对比时用表格。\"}"
+    }
+  ],
+  "health": {
+    "status": "ok",
+    "provider": "opencode",
+    "llm_model": "deepseek-v4.1-flash",
+    "embedding_model": "qwen3-embedding-8b",
+    "embedding_dim": 1024,
+    "recollection_window": 5
+  },
+  "session_id": "e7ae1689826748feb4341e38001f2c4d",
+  "turn1_memory_idle_seconds": 2.746,
+  "turn2_memory_idle_seconds": 1.829,
+  "turn3_memory_idle_seconds": 1.83,
+  "turn4_memory_idle_seconds": 1.83,
+  "turn5_memory_idle_seconds": 6.697,
+  "recollection_search": {
+    "layer": "recollection",
+    "query": "周岚 英语课 目标 美式咖啡",
+    "count": 1,
+    "results": [
+      {
+        "memory_id": "179808105846500000820947712d744e18",
+        "summary": "- 用户身份：周岚，在成都从事数据分析工作；要求回答尽量简洁，做对比时用表格。\n- 长期安排：每周三晚上有英语课（2026-12-24 明确的长期固定安排）。\n- 长期目标：2027 年转岗成为大模型应用工程师（2026-12-24 提出，当时口述为“明年”）。\n- 个人偏好：平时喜欢喝美式咖啡（2026-12-24 告知）。\n- 2026-12-24 曾有一次纯知识问答：约 400 字分点介绍南京历史与美食，用户说明无需调用记忆工具；已答复六朝古都、明城墙、《南京条约》、盐水鸭与鸭血粉丝汤等内容。\n- 记忆使用情况：用户 2026-12-24 要求先查记忆再回答其周三晚安排，已准确复述英语课。\n- 暂无未解决问题或待办事项。",
+        "turn_start": 1,
+        "turn_end": 5,
+        "session_id": "e7ae1689826748feb4341e38001f2c4d",
+        "created_at": 1798081058,
+        "created_at_text": "2026-12-24 10:57:38 +08:00（周四）",
+        "score": 0.6087
+      }
+    ]
+  },
+  "archive_search": {
+    "layer": "archive",
+    "query": "每周三晚上有英语课",
+    "count": 3,
+    "results": [
+      {
+        "memory_id": "e7ae1689826748feb4341e38001f2c4d:0004:assistant",
+        "role": "assistant",
+        "content": "你在 2026-12-24（周四）提到：每周三晚上有英语课，属长期固定安排。",
+        "turn_index": 4,
+        "session_id": "e7ae1689826748feb4341e38001f2c4d",
+        "created_at": 1798081048,
+        "created_at_text": "2026-12-24 10:57:28 +08:00（周四）",
+        "score": 0.8716
+      },
+      {
+        "memory_id": "e7ae1689826748feb4341e38001f2c4d:0002:user",
+        "role": "user",
+        "content": "另外帮我记住：我每周三晚上有英语课，目标是明年转岗大模型应用工程师。",
+        "turn_index": 2,
+        "session_id": "e7ae1689826748feb4341e38001f2c4d",
+        "created_at": 1798081034,
+        "created_at_text": "2026-12-24 10:57:14 +08:00（周四）",
+        "score": 0.7308
+      },
+      {
+        "memory_id": "e7ae1689826748feb4341e38001f2c4d:0004:user",
+        "role": "user",
+        "content": "我之前说过我每周三晚上有什么安排？请先查一下记忆再回答，回答尽量简洁。",
+        "turn_index": 4,
+        "session_id": "e7ae1689826748feb4341e38001f2c4d",
+        "created_at": 1798081048,
+        "created_at_text": "2026-12-24 10:57:28 +08:00（周四）",
+        "score": 0.6984
+      }
+    ]
+  },
+  "end": {
+    "session_id": "e7ae1689826748feb4341e38001f2c4d",
+    "user_id": "opt_live_105703",
+    "turns": 5,
+    "persona_flushed": true,
+    "core_version": 2,
+    "final_recollection_id": null
+  },
+  "session2_id": "dbdb445d0cd140cbafbebd28073be28f",
+  "end2": {
+    "session_id": "dbdb445d0cd140cbafbebd28073be28f",
+    "user_id": "opt_live_105703",
+    "turns": 0,
+    "persona_flushed": false,
+    "core_version": null,
+    "final_recollection_id": null
+  },
+  "summary": {
+    "fast_path_turns": [
+      1,
+      2,
+      5
+    ],
+    "fast_path_first_delta": [
+      1.998,
+      2.474,
+      2.179
+    ],
+    "fast_path_final": [
+      4.515,
+      3.251,
+      2.503
+    ],
+    "fast_path_tool_start": [
+      4.511,
+      3.248,
+      2.5
+    ],
+    "long_answer_first_delta": 2.098,
+    "long_answer_final": 5.478,
+    "long_answer_tail": 3.38,
+    "long_answer_deltas": 36,
+    "long_answer_len": 422,
+    "recall_question_tools": [
+      "recollection_search",
+      "archive_search"
+    ],
+    "recall_parallel": true,
+    "recall_first_delta": 4.97,
+    "recall_final": 5.168
+  },
+  "direct_long_samples": [
+    {
+      "topic": "杭州",
+      "first_delta_t": 8.999,
+      "final_t": 10.668,
+      "stream_tail_s": 1.669,
+      "delta_count": 28,
+      "length": 365
+    },
+    {
+      "topic": "成都",
+      "first_delta_t": 14.278,
+      "final_t": 15.847,
+      "stream_tail_s": 1.568,
+      "delta_count": 26,
+      "length": 360
+    },
+    {
+      "topic": "苏州",
+      "first_delta_t": 4.853,
+      "final_t": 7.27,
+      "stream_tail_s": 2.417,
+      "delta_count": 32,
+      "length": 381
+    }
+  ],
+  "direct_long_summary": {
+    "mean_first_delta": 9.377,
+    "mean_final": 11.262,
+    "mean_tail": 1.885,
+    "mean_deltas": 28.7,
+    "mean_length": 368.7
+  },
+  "passed": true,
+  "finished_at": "2026-12-24T10:58:17",
+  "ui": {
+    "user_id": "opt_ui_105956",
+    "started_at": "2026-12-24T10:59:56",
+    "console_errors": [],
+    "page_errors": [],
+    "turns": [
+      {
+        "message": "你好，我叫苏澄，在南京做产品设计，回答尽量简洁。",
+        "reply": "你好，苏澄。记住了：你在南京做产品设计，今后我回答会尽量简洁。",
+        "marks": {
+          "first_ms": 1433.2,
+          "stream_done_ms": 1978.7,
+          "meta_ms": 1985.5,
+          "archived_ms": 4920.6
+        },
+        "wall_s": 4.934,
+        "chips": [
+          "更新人物画像\n已写入 Redis 工作副本"
+        ],
+        "meta": "第 1 轮 | 已归档 | 回溯窗口 1/5 | 人物画像已更新"
+      },
+      {
+        "message": "请用约400字分点介绍苏州的历史与园林，语言简洁。这是纯知识问答，不需要调用记忆工具。",
+        "party_len": 67,
+        "final_len": 647,
+        "marks": {
+          "first_ms": 2555.1,
+          "stream_done_ms": 8180.1,
+          "meta_ms": 8181.7,
+          "archived_ms": 9904.7
+        },
+        "wall_s": 9.91,
+        "cursor_count": 1,
+        "cursor_after": 0,
+        "meta": "第 2 轮 | 已归档 | 回溯窗口 2/5"
+      }
+    ],
+    "shots": {
+      "fastpath": "records/evidence/20261224-输出耗时优化-ui-fastpath.png",
+      "streaming": "records/evidence/20261224-输出耗时优化-ui-streaming.png",
+      "final": "records/evidence/20261224-输出耗时优化-ui-final.png"
+    },
+    "checks": [
+      {
+        "name": "U1 新用户进入工作台，初始画像为空",
+        "ok": true,
+        "detail": "暂无人物画像。多聊几句，助手会自动记住你的偏好、背景与目标。"
+      },
+      {
+        "name": "U2 第1轮回复正确且画像更新 chip 出现（更新人物画像 · 已写入 Redis 工作副本）",
+        "ok": true,
+        "detail": "{\"reply\": \"你好，苏澄。记住了：你在南京做产品设计，今后我回答会尽量简洁。\", \"chips\": [\"更新人物画像\\n已写入 Redis 工作副本\"]}"
+      },
+      {
+        "name": "U3 第1轮 DOM 首字约 2s 级且早于 meta/归档（先回答后写画像）",
+        "ok": true,
+        "detail": "{\"marks\": {\"first_ms\": 1433.2, \"stream_done_ms\": 1978.7, \"meta_ms\": 1985.5, \"archived_ms\": 4920.6}, \"wall_s\": 4.934}"
+      },
+      {
+        "name": "U4 侧栏人物画像已实时更新（苏澄/南京/产品设计）与 meta 显示已归档",
+        "ok": true,
+        "detail": "{\"meta\": \"第 1 轮 | 已归档 | 回溯窗口 1/5 | 人物画像已更新\", \"persona\": \"苏澄，南京产品设计师，偏好简洁回答。 | 偏好 | 希望回答尽量简洁 | 背景与经历 | 姓名苏澄，在南京从事产品设计工作\"}"
+      },
+      {
+        "name": "U5 长回流式：中间态 DOM 已有部分正文并带唯一光标（rAF 合批正常）",
+        "ok": true,
+        "detail": "{\"partial\": 67, \"final\": 647, \"cursor\": 1, \"after\": 0}"
+      },
+      {
+        "name": "U6 长回流式：首字早于流结束早于已归档，最终光标移除",
+        "ok": true,
+        "detail": "{\"first_ms\": 2555.1, \"stream_done_ms\": 8180.1, \"meta_ms\": 8181.7, \"archived_ms\": 9904.7}"
+      },
+      {
+        "name": "U7 长回答内容正常（含苏州/园林）且 meta 已归档/窗口 2/5",
+        "ok": true,
+        "detail": "{\"meta\": \"第 2 轮 | 已归档 | 回溯窗口 2/5\", \"len\": 647}"
+      },
+      {
+        "name": "U8 无 console / page 错误",
+        "ok": true,
+        "detail": "{\"console\": [], \"page\": []}"
+      },
+      {
+        "name": "U9 结束会话成功提示",
+        "ok": true,
+        "detail": "会话已结束：共 2 轮 · 核心记忆已回写 PostgreSQL（version 2） · 已生成收尾回溯记忆"
+      }
+    ],
+    "streaming": {
+      "cursor_wait_s": 2.883,
+      "partial_len": 67,
+      "final_len": 647,
+      "cursor_count_at_streaming": 1,
+      "cursor_after_final": 0,
+      "first_delta_ms": 2555.1,
+      "stream_done_ms": 8180.1,
+      "archived_ms": 9904.7,
+      "wall_s": 9.91
+    },
+    "ended_bar": "会话已结束，人物画像已处理，Redis 工作区已清理 | 开始新会话",
+    "finished_at": "2026-12-24T11:00:20",
+    "passed": true
+  },
+  "direct_long_samples_retry": [
+    {
+      "topic": "杭州",
+      "first_delta_t": 6.987,
+      "final_t": 9.005,
+      "stream_tail_s": 2.018,
+      "delta_count": 28,
+      "length": 364
+    },
+    {
+      "topic": "成都",
+      "first_delta_t": 3.731,
+      "final_t": 6.365,
+      "stream_tail_s": 2.634,
+      "delta_count": 31,
+      "length": 398
+    },
+    {
+      "topic": "苏州",
+      "first_delta_t": 13.119,
+      "final_t": 15.348,
+      "stream_tail_s": 2.228,
+      "delta_count": 29,
+      "length": 378
+    }
+  ],
+  "direct_long_retry_summary": {
+    "mean_first_delta": 7.946,
+    "mean_final": 10.239,
+    "mean_tail": 2.293,
+    "mean_deltas": 29.3,
+    "mean_length": 380.0
+  },
+  "direct_long_note": "同一批直连采样出现两轮差异（首轮均值 9.377s / 次轮均值见 retry），说明 opencode 网关/上游模型 TTFT 存在明显时段波动；与本次改动无关（直连请求不经过记忆逻辑）。"
+}

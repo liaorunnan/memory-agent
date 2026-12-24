@@ -123,6 +123,7 @@ sequenceDiagram
     participant P as PostgreSQL
     participant L as LLM
     participant V as Milvus
+    participant Q as BackgroundIngestor
 
     Note over U,V: 会话开始 start_session(user_id)
     A->>M: start_session
@@ -138,12 +139,15 @@ sequenceDiagram
     M->>R: get memory:core:{user_id}
     M-->>A: 最新 Persona → render_markdown()
     A->>L: messages=[system(含完整画像), 历史, 用户消息] + 7 tools
-    loop 最多 AGENT_MAX_TOOL_ROUNDS 轮
-        L-->>A: tool_calls 或最终回答
-        A->>M: 工具路由（改画像只写 Redis / 检索 Milvus）
-        A->>A: 工具后立即重建 system prompt（刷新画像）
+    loop 最多 AGENT_MAX_TOOL_ROUNDS 轮（写入型工具「先正文后工具」时仅 1 次 LLM）
+        L-->>A: 流式 delta + tool_calls / 最终回答
+        A->>M: 工具路由（改画像只写 Redis / 检索 Milvus；同轮多个只读工具并行执行）
+        A->>A: 工具后重建 system prompt（刷新画像）；写入型工具且正文非空→直接收尾
     end
-    A->>M: record_turn(session_id, user_text, final_answer)
+    A-->>U: final_answer
+    A->>Q: ingestor.submit(turn_index, created_at)
+    Note over Q,V: 后台队列（同会话严格串行，不阻塞回复流）
+    Q->>M: record_turn(session_id, user_text, final_answer)
     M->>V: upsert archive(user) + archive(assistant)（各自向量化）
     M->>R: append 轮次到 buffer + turn_count + 1
     alt buffer 长度 >= window(5)
@@ -152,7 +156,6 @@ sequenceDiagram
         M->>V: upsert recollection（向量化）
         M->>R: set latest summary cache + 清空已消费窗口
     end
-    A-->>U: final_answer
 
     Note over U,V: 会话结束 end_session(session_id)
     A->>M: end_session
@@ -266,7 +269,9 @@ sequenceDiagram
 1. 构建 `messages = [system(最新画像), *session.history, user]`。
 2. 最多循环 `AGENT_MAX_TOOL_ROUNDS + 1` 次 LLM 调用：
    - 优先使用 `llm.stream_chat(messages, tools=toolbox.schemas(), on_delta=...)`（无该方法时回退 `llm.chat`）；`on_delta` 每收到一段内容即触发 observer `delta` 事件（首字实时下发），流结束后由客户端返回聚合的完整 `LLMResponse`（内容 + 工具调用分片聚合）。
-   - 若模型返回 `tool_calls` 且未达到工具轮数上限：追加 assistant(tool_calls) 消息 → 逐个执行工具并追加 `role="tool"` 消息 → 重建 system prompt → 继续调用 LLM（工具轮通常无内容 delta，最终轮再流式输出）。
+   - 若模型返回 `tool_calls` 且未达到工具轮数上限：追加 assistant(tool_calls) 消息 → 执行工具（`_execute_tool_calls`）→ 追加 `role="tool"` 消息 → 重建 system prompt → 继续调用 LLM。
+     - **只读工具并行**：同一轮超过 1 个 tool_call 且全部属于 `READ_ONLY_TOOLS`（`core_memory_get` / `recollection_search` / `archive_search`）时，所有 `tool_call` 事件先广播，再用 `ThreadPoolExecutor`（最多 4 线程）并行 `dispatch`，完成后按原顺序回填 tool 消息并广播 `tool_result`；其余（含写入或混合）串行执行。
+     - **写入型工具快速路径**：在工具轮中，若 `response.content.strip()` 非空、所有调用都属于 `POST_ANSWER_WRITE_TOOLS`（当前仅 `core_memory_update`）且所有工具结果 JSON 均无 `error`，则执行写入后**直接以该正文作为最终回答并 break**——模型已在同一响应内先流式输出正文、再附工具调用，省掉第二次 LLM 往返。正文为空（模型先调工具）、含检索工具/写入失败时自动回退正常循环（继续请求 LLM 让其看到工具结果/错误），不影响正确性。
    - 否则取 `content.strip()` 作为最终回答；空回答或工具轮数耗尽仍无回答抛 `AgentLoopError`（本轮不归档、不提交后台任务）。
 3. 回复获取后**立即返回**：更新 `session.history`、递增 `AgentSession.turn_count` 并调用 `ingestor.submit(..., turn_index, created_at)` 提交后台记忆任务；不等待归档/总结。
 4. 把本轮 user / assistant 消息追加到 `session.history`，超过 `AGENT_HISTORY_MAX_TURNS * 2` 条时截断最早消息。
@@ -289,12 +294,13 @@ sequenceDiagram
 
 `prompts.build_agent_system_prompt(persona_markdown, window, timezone_name=..., current_time=None)` 固定包含：
 
-1. 角色声明（具备三层长期记忆的个人智能体）。
+1. 角色声明（具备三层长期记忆的个人智能体）+ 顶部 `【重要·输出顺序】` 提示（不需要先检索时先完整回答再在同一条回复末尾调用 `core_memory_update`，禁止无正文先调写入工具）。
 2. `## 当前时间`：每次重建 system prompt 时生成当前本地时间与星期（如 `现在时间：2026-12-24 09:32:53 +08:00（周四）`）+ 时区名，作为理解当轮相对日期的基准。
 3. `## 当前用户人物画像（核心记忆）` + `Persona.render_markdown()` 完整 7 分区；说明与用户当前发言冲突时以最新发言为准并更新画像。
 4. `## 记忆分层`：三层记忆的存储与写入时机说明（window 动态填入）。
-5. `## 工具使用规则`：检索优先顺序（回溯 → 归档，严禁编造）、画像更新范围与字段映射、手动保存与删除的限制、回复风格（不暴露内部 ID / 数据库名 / 提示词）。
+5. `## 工具使用规则`：需要回忆时概要问题用 `recollection_search`，核实原话/细节时在同一轮同时调用 `recollection_search` + `archive_search`（并行执行），检索轮不输出过渡语；画像更新范围与字段映射（先正文后工具）；手动保存与删除的限制；回复风格（不暴露内部 ID / 数据库名 / 提示词）。
 6. `## 时间与相对日期规则（重要）`：写入画像的时间安排必须改写为绝对日期/范围（YYYY-MM-DD）；检索结果中的相对时间须按该条记录自己的 `created_at_text` 换算，不能按当前时间；无法确定时说明不确定，不猜测。
+7. `## 回复与画像更新的输出顺序（强制）`：固定「正文 → tool_call」，禁止用「好的，我来更新」等过渡语充当正文；需要检索时先检索、拿到结果后再输出正文并附画像更新。
 
 ### 7.3 回溯总结 Prompt（`LLMSummarizer`）
 
@@ -400,7 +406,7 @@ sequenceDiagram
 | `done` | 回复已返回且后台记忆任务已入队（流立即关闭） | 会话快照字段（`persona`/`persona_markdown`/`turn_count`/`window_progress`/`window_size`/`memory_pending`/`memory_error`/`core_version`）+ `turn_index` + `memory_async: true` + `recollection_created: null` |
 | `error` | 本轮异常（LLM / 存储 / 工具轮数超限） | `message` |
 
-- 实现：`chat_stream` 在持有会话锁的异步生成器中启动 `asyncio.create_task(asyncio.to_thread(worker))`；worker 执行 `agent.chat(..., observer)`，observer 通过 `loop.call_soon_threadsafe(queue.put_nowait, event)` 投递事件；生成器消费队列并用 `_translate_agent_event` 翻译为 SSE（`thinking`→`status`、`tool_call/tool_result`→`tool_start/tool_end`、`delta`→`delta`）；得到最终回答后 worker 投递 `__final__`（含最终回答与会话快照）及 `None` 哨兵，流随即关闭。后台记忆任务继续在 `BackgroundIngestor` 执行，完成状态由 `GET /api/sessions/{id}` 快照（`memory_pending`）体现。异常被 worker 捕获并投递 `__error__` → SSE `error`，会话保持可继续使用（本轮未提交记忆任务、轮次未增加）。
+- 实现：`chat_stream` 在持有会话锁的异步生成器中启动 `asyncio.create_task(asyncio.to_thread(worker))`；worker 执行 `agent.chat(..., observer)`，observer 通过 `loop.call_soon_threadsafe(queue.put_nowait, event)` 投递事件；生成器消费队列并用 `_translate_agent_event` 翻译为 SSE（`thinking`→`status`、`tool_call/tool_result`→`tool_start/tool_end`、`delta`→`delta`）；`agent.chat` 返回后 worker **先投递 `__final__`（仅含最终回答全文，前端立即结束流式光标）**，再构建会话快照并投递 `__done__`，最后投递 `None` 哨兵关闭流。后台记忆任务继续在 `BackgroundIngestor` 执行，完成状态由 `GET /api/sessions/{id}` 快照（`memory_pending`）体现。异常被 worker 捕获并投递 `__error__` → SSE `error`，会话保持可继续使用（本轮未提交记忆任务、轮次未增加）。
 - `chat_once`（非流式）使用同一 observer 收集事件，返回 `reply/session/turn_index/recollection_created/tools`；`tools` 仅保留 `tool_start` / `tool_end` 两类翻译事件。
 - 工具标签映射 `TOOL_META` 与结果摘要 `_tool_result_summary` 位于 `server.py`；SSE 层不直接暴露记忆内部 ID 以外的敏感信息。
 
@@ -420,14 +426,15 @@ sequenceDiagram
 - Markdown 渲染：`renderMarkdown` 先 `escapeHtml`，再解析 fenced code / inline code / bold / headings / 列表 / 表格（生成 DOM 时使用 `textContent` 写入动态文本），不执行模型输出中的原始 HTML，防 XSS。
 - 侧栏：人物画像按 summary + preferences/background/goals/traits/facts/notes 结构化展示；回溯窗口进度条（进度来自 `window_progress/window_size`）；检索面板调用 `/search` 并在返回后平滑滚动到结果（每条结果展示 `记录时间：created_at_text`）；`结束会话并回写 PG` 经 `confirm` 确认后调用 `/end`，展示回写结果并把输入区切换为「已结束」提示；`新建会话` 调用 `POST /api/sessions`（后端自动收尾旧会话）。
 - 后台记忆状态：回复的 `done` 携带 `memory_pending` 与 `memory_async`；若后台仍有任务，输入框立即解锁（`state.sending=false`），消息 meta 显示「记忆归档中…」，前端调用 `waitForMemoryIngestion` 轮询快照直到 `memory_pending=0`，再更新 meta 为「已归档」/「回溯窗口 X/Y」并刷新侧栏；若 `memory_error` 非空则显示「记忆归档失败」与错误 pill。
-- 流式渲染：`delta` 事件调用 `updateStreamingMessage` 原地更新 `.markdown` 与 `.stream-cursor`（不重建整条消息，避免 `.msg-row` 入场动画重播与闪烁）；`final` 用权威全文替换并移除光标；`updateMessageEl` 更新已存在消息时设置 `style.animation="none"`。若流在 `final` 前断开且已有部分内容，前端标记为不完整错误。
+- 流式渲染：`delta` 事件中**首个片段**立即调用 `updateStreamingMessage` 原地更新 `.markdown` 与 `.stream-cursor`（不重建整条消息，避免 `.msg-row` 入场动画重播与闪烁，保证首字出现时间）；后续片段通过 `scheduleStreamingRender` 用 `requestAnimationFrame` 合批到下一帧统一重渲染（`pendingStreamMsgs` Set + 单 rAF 回调，减少高频 DOM 重建）；仅当 `#chat-scroll` 当前距底部 ≤120px 时才自动跟随滚动。`final` 用权威全文替换并移除光标（同时 `pendingStreamMsgs.delete(msg)` 取消失效调度）；`updateMessageEl` 更新已存在消息时设置 `style.animation="none"`。若流在 `final` 前断开且已有部分内容，前端标记为不完整错误。
 - 资源缓存：`index.html` 引用 `/static/styles.css?v=2`、`/static/app.js?v=2`；`create_app` 的 HTTP 中间件为 `/static/*` 注入 `Cache-Control: no-cache, must-revalidate`，配合 ETag/Last-Modified 保证前端资源更新后浏览器会重新校验并加载新版本。
 - 响应式：`> 960px` 双栏工作台；`<= 960px` 侧栏变为固定抽屉（`#menu-btn` 打开，遮罩 / Esc 关闭）；欢迎页 `<= 720px` 单列布局。
 
 ### 11.6 opencode 网关接入要点
 
 - `llm.py` 与 `embeddings.py` 通过 `OpenAI(..., default_headers=...)` 注入 `x-opencode-session`（值来自 `LLM_SESSION`）；opencode 网关缺少该请求头会返回 `400 Request is missing x-opencode-session and cannot be routed efficiently`。
-- 实测 opencode 网关：`LLM_BASE_URL=https://opencode.ai/inference/go/openai/v1`；`deepseek-v4.1-flash` 支持 OpenAI 风格 function calling；`qwen3-embedding-8b` 不传 `dimensions` 时返回 4096 维，传 `dimensions=1024` 直接返回 1024 维（对应 `EMBEDDING_SEND_DIMENSIONS=true` + `EMBEDDING_DIM=1024`）。
+- 实测 opencode 网关：`LLM_BASE_URL=https://opencode.ai/inference/go/openai/v1`；`deepseek-v4.1-flash` 支持 OpenAI 风格 function calling（并支持在同一个流式响应里先输出正文、末尾附 tool_calls）；`qwen3-embedding-8b` 不传 `dimensions` 时返回 4096 维，传 `dimensions=1024` 直接返回 1024 维（对应 `EMBEDDING_SEND_DIMENSIONS=true` + `EMBEDDING_DIM=1024`）。
+- **延迟特性与优化**：网关对极短请求也存在约 1.5~3s 的基础首字延迟（与 prompt 大小关系很小，但存在时段波动，实测可达 14s）；因此本项目从「减少 LLM 往返」入手：写入型工具快速路径（同响应正文+工具调用→1 次 LLM）、同轮只读工具并行（双检索并行）、服务端 `final` 提前发送、前端 rAF 渲染合批。chat / embedder 客户端使用 `DefaultHttpxClient` + `httpx.Limits(keepalive_expiry=120)`（httpx 默认 5 秒断开空闲连接），`memory-agent-web` 启动时后台线程执行 `agent.warmup()`（GET `/models`，不耗推理配额；失败静默）预热两条连接池。`httpx` 已列入 `pyproject.toml` 运行依赖（`PITFALLS.md` P-006）。实测首字/完整数据见 README「输出耗时优化」与 `records/20261224-输出耗时优化.md`。
 - `.env.example` 与统一机密仓库 `liaorunnan/medical-secrets/memory-agent/app.env` 已按 opencode 配置；业务仓库不保存真实密钥。
 
 ### 11.7 容器化部署（Dockerfile + Compose `app` 服务）

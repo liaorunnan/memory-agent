@@ -32,7 +32,7 @@ flowchart TD
 
 ### 核心记忆为什么每轮都在上下文里？
 
-`MemoryAgent.chat()` 在**每一次调用 LLM 前**都会调用 `MemoryManager.get_session_persona()` 从 Redis 读取最新人物画像并重建 system prompt；如果本轮工具调用（`core_memory_update`）修改了画像，还会立即刷新 system prompt 再继续调用模型。因此每一轮请求的上下文都必然包含完整人物画像（七个分区固定输出，空分区显示「暂无记录」）。
+`MemoryAgent.chat()` 在**每一次调用 LLM 前**都会调用 `MemoryManager.get_session_persona()` 从 Redis 读取最新人物画像并重建 system prompt；如果本轮工具调用（`core_memory_update`）修改了画像，还会立即刷新 system prompt 再继续调用模型。因此每一轮请求的上下文都必然包含完整人物画像（七个分区固定输出，空分区显示「暂无记录」）。当模型在同一条响应里先给出完整答复、末尾附上 `core_memory_update` 时，Agent 执行写入后直接以该答复收尾，不再额外发起一次 LLM 请求（未按此顺序输出时自动回退原有工具轮）。同一轮的多个只读工具调用会并行执行。
 
 ### 回溯记忆如何滚动？
 
@@ -68,13 +68,29 @@ flowchart TD
 
 - **LLM 真流式**：`OpenAIChatClient.stream_chat()` 使用 `stream=True`，内容增量通过 `on_delta` 回调实时上报，流结束后返回聚合的完整 `LLMResponse`；工具调用分片按 `index` 聚合（id / name / arguments 可能分散在多个 chunk）。`MemoryAgent.chat` 优先调用 `stream_chat`（不可用时回退 `chat`），把每段内容转换为 observer `delta` 事件。
 - **SSE 首字直通**：服务端把 `delta` 翻译为 SSE `delta` 事件；首字一到达即推送到浏览器，不再等待整段回答完成；`final` 仍发送权威全文用于校正，随后 `done`。
-- **前端增量渲染**：`updateStreamingMessage` 原地更新 `.markdown` 与流式光标，不重建整条消息（避免入场动画重播/闪烁）；`final` 时用完整回答替换并把光标收起。
+- **前端增量渲染**：`updateStreamingMessage` 原地更新 `.markdown` 与流式光标，不重建整条消息（避免入场动画重播/闪烁）；`final` 时用完整回答替换并把光标收起。首个 `delta` 立即渲染，后续 `delta` 用 `requestAnimationFrame` 合批到下一帧，减少高频重渲染。
 - **实测（2026-12-24，真实 opencode `deepseek-v4.1-flash`）**：
   - 3 次约 400 字长回答（平均 419 字、31.3 个 delta 段）：**首字平均 2.788s**（各次 4.305 / 1.578 / 2.480s），**完整回答平均 5.361s**，**流式尾段平均 2.573s**；`delta` 拼接与 `final` 完全一致。
   - 工具调用轮（先 `core_memory_update` 再回复）：工具 2.945s 开始 / 2.947s 结束；工具后 **1.721s 出现首字**（总首字 4.668s），完整回答 4.696s。
   - 第 5 轮触发后台总结：**首字 1.695s**、**完整回答 4.330s** 先返回；后台总结在流关闭后 **10.793s** 完成，窗口清零 0/5，期间主流程不被阻塞。
   - 浏览器实测（约 494 字回答）：**DOM 首字 2.333s**、**完整回答 6.128s**、**侧栏已归档 9.049s**；流式截图中仅渲染 69 字（带光标），最终 494 字，无 console/page 报错。
 - **前端资源缓存**：`index.html` 静态资源带版本参数（当前 `?v=2`），`/static/*` 响应 `Cache-Control: no-cache, must-revalidate`，前端更新后普通刷新即可加载最新 `app.js` / `styles.css`，避免旧缓存导致看不到流式效果。
+
+### 输出耗时优化（2026-12-24）
+
+真实网关探测显示：opencode `deepseek-v4.1-flash` 本身存在约 **1.5~3s** 的基础首字延迟（即使只回复 1 个字、prompt 从几十字到 2.7 万字，TTFT 变化也不大），因此主要优化空间在减少「额外的 LLM 往返与工具等待」：
+
+- **写入型工具「先回答后写画像」快速路径**：提示词强制要求（不需要先检索时）同一条响应先输出完整答复，再附 `core_memory_update`；`MemoryAgent.chat` 检测到「正文非空 + 仅写入型工具（`POST_ANSWER_WRITE_TOOLS`）且执行成功」时，执行写入后直接以该正文收尾，不再发起第二次 LLM 调用。模型未遵循（工具轮无正文）或写入失败时自动回退原流程。
+- **同轮多个只读工具并行**：`core_memory_get` / `recollection_search` / `archive_search` 在同一轮出现多个调用时用线程池并行执行（tool 结果仍按原顺序回填）；检索提示词引导「核实原话/细节时同一轮同时调用回溯与归档检索」。
+- **服务端 `final` 先发**：`chat_stream` 的 worker 在 `agent.chat` 返回后立即推送 `final`，再构建会话快照发送 `done`，前端更早收起流式光标。
+- **前端流式渲染合批**：首个 `delta` 立即渲染（保证首字时间），后续 `delta` 用 `requestAnimationFrame` 合批渲染；仅当滚动条原本在底部附近时才自动跟随滚动。
+- **连接复用与启动预热**：OpenAI chat / embedding 客户端使用 120 秒 keep-alive 连接池（httpx 默认空闲 5 秒即断开），`memory-agent-web` 启动时后台线程调用 `GET /models` 预热 chat 与 embedding 连接；`httpx` 因此纳入运行时依赖。
+- **实测（真实 opencode，2026-12-24）**：
+  - 典型写入画像轮（第 1 轮自我介绍 / 第 2 轮追加信息 / 第 5 轮偏好）：**首字 1.998s / 2.474s / 2.179s**，`tool_start` 均晚于首字（4.511s / 3.248s / 2.500s），即**一次 LLM 往返**完成「回答 + 写画像」；优化前同场景为「先调工具再回答」两次 LLM 往返（上次实测工具 2.945s 开始、首字 4.668s、完整 4.696s）。
+  - 浏览器实测（Playwright + Chrome）：第 1 轮 DOM 首字 **1.433s**、流式结束 1.979s、侧栏画像实时更新且 meta 自动变为「已归档 · 回溯窗口 1/5」；第 2 轮约 647 字长回答中间态渲染 67 字（带唯一光标），结束后光标移除；无 console/page 报错。
+  - 同轮双检索（`recollection_search` + `archive_search`）：工具几乎同时开始（2.387s / 2.388s）、同时结束（3.659s），回答首字 4.970s、完整 5.168s（此前串行检索轮实测首字 8.172s / 完整 8.645s）。
+  - 网关本身存在时段波动（同一时段直连长回答采样首字 3.7~14.3s），首字绝对值会随时段变化；本次优化减少的是往返次数与本地处理/渲染耗时。
+  - 详细数据与证据见 `records/20261224-输出耗时优化.md` 与 `records/evidence/20261224-输出耗时优化-*`。
 
 ## 统一封装：MemoryManager
 
@@ -298,16 +314,16 @@ CLI 命令：`/persona` 查看当前 Redis 人物画像工作副本，`/help` �
 ## 测试
 
 ```bash
-# 单元 / 接口测试（内存假实现，不依赖外部服务）：49 passed, 1 skipped
+# 单元 / 接口测试（内存假实现，不依赖外部服务）：57 passed, 1 skipped
 pytest
 
-# 真实 PostgreSQL / Redis / Milvus 集成测试（需先 docker compose up -d --wait）：共 50 passed
+# 真实 PostgreSQL / Redis / Milvus 集成测试（需先 docker compose up -d --wait）：共 58 passed
 MEMORY_AGENT_RUN_INTEGRATION=1 pytest -q
 ```
 
-- 单元测试覆盖：人物画像补丁语义与渲染、会话生命周期与 PG 回写、每 5 轮回溯总结与跨窗口续写、剩余轮次收尾总结、Milvus 缓存失效兜底、三层 CRUD 与跨用户隔离、工具调用与错误回填、Agent 工具循环 / 工具轮数上限 / observer 事件、Web API（会话创建/恢复/自动收尾、SSE 事件顺序与内容、非流式对话、记忆检索、错误事件与会话可继续性）、时间锚定（当前时间注入提示词、总结 prompt 携带每轮时间与绝对日期规则、工具/检索接口返回 `created_at_text`）、后台录入（聊天先返回不阻塞、后台失败隔离、同会话顺序与 5 轮总结、结束会话等待 flush、画像 dirty 不被后台 turn_count 覆盖）、流式输出（`stream_chat` 内容/工具调用分片聚合、Agent `delta` 事件、工具轮后流式回答、SSE `delta` 顺序与拼接=final）。
+- 单元测试覆盖：人物画像补丁语义与渲染、会话生命周期与 PG 回写、每 5 轮回溯总结与跨窗口续写、剩余轮次收尾总结、Milvus 缓存失效兜底、三层 CRUD 与跨用户隔离、工具调用与错误回填、Agent 工具循环 / 工具轮数上限 / observer 事件、写入工具快速路径（同响应正文 + `core_memory_update` 单次往返、需检索/混合工具/写入失败时回退循环）、同轮多只读工具并行执行、Web API（会话创建/恢复/自动收尾、SSE 事件顺序与内容、非流式对话、记忆检索、错误事件与会话可继续性）、时间锚定（当前时间注入提示词、总结 prompt 携带每轮时间与绝对日期规则、工具/检索接口返回 `created_at_text`）、后台录入（聊天先返回不阻塞、后台失败隔离、同会话顺序与 5 轮总结、结束会话等待 flush、画像 dirty 不被后台 turn_count 覆盖）、流式输出（`stream_chat` 内容/工具调用分片聚合、Agent `delta` 事件、工具轮后流式回答、SSE `delta` 顺序与拼接=final）、客户端/Agent 预热（`models.list` 预建连通，失败静默）。
 - 集成测试覆盖：真实 PG 建表/创建/回写；真实 Redis 工作副本、缓冲与清理；真实 Milvus 两个 collection 的建表、维度校验、upsert、标量过滤检索、最新回溯兜底、删除。
-- 真实 opencode 网关联调（`deepseek-v4.1-flash` 工具调用 + `qwen3-embedding-8b` 1024 维）、时间锚定实测、后台录入实测、流式输出与首字耗时实测（长回答首字平均 2.788s / 完成 5.361s、工具轮首字 4.668s、浏览器 DOM 首字 2.333s / 完成 6.128s）与前端浏览器自动化验证结果记录在 `records/20261224-前端对话框与opencode接入.md`、`records/20261224-记忆时间锚定与相对时间改写.md`、`records/20261224-记忆后台异步录入.md`、`records/20261224-流式输出与首字耗时测试.md`。
+- 真实 opencode 网关联调（`deepseek-v4.1-flash` 工具调用 + `qwen3-embedding-8b` 1024 维）、时间锚定实测、后台录入实测、流式输出与首字耗时实测（长回答首字平均 2.788s / 完成 5.361s、工具轮首字 4.668s、浏览器 DOM 首字 2.333s / 完成 6.128s）、输出耗时优化实测（写入工具快速路径单次往返首字 1.998s、双检索并行、浏览器 DOM 首字 1.433s）与前端浏览器自动化验证结果记录在 `records/20261224-前端对话框与opencode接入.md`、`records/20261224-记忆时间锚定与相对时间改写.md`、`records/20261224-记忆后台异步录入.md`、`records/20261224-流式输出与首字耗时测试.md`、`records/20261224-输出耗时优化.md`。
 
 ## 目录结构
 
@@ -363,7 +379,7 @@ memory-agent/
 - **归档新增由系统自动完成**：为避免 Agent 重复写或篡改原话，工具集没有暴露 `archive_append` / `archive_update`；如确需人工修正，可调用 `MemoryManager.update_archive` / `append_archive`。
 - **时间锚定是提示词级改写，不是存储层强制归一化**：核心记忆条目本身不带逐条时间戳，历史旧画像/旧总结也不会被批量重写；模型写入新时间安排时输出绝对日期，旧记录则靠每条记录的 `created_at_text` 在检索时换算。归档保留原话不改写。若要 100% 确定性归一化，可在写入侧增加专用日期解析器/规则层。
 - **记忆录入是最终一致的**：回复先返回，归档/回溯总结由后台线程池完成（单会话严格串行，默认 `max_workers=4`）。后台失败不重试，仅记录日志并通过快照 `memory_error` 暴露；归档/回溯检索在后台完成前可能暂缺本轮数据（会话上下文仍保留最近 50 轮）；`end_session` / `agent.close()` 会等待后台队列完成，避免丢失未落盘记忆。
-- **流式输出边界**：`stream_chat` 过程中若中断，已发送的 `delta` 无法回收；本轮抛 `LLMError`，服务端发 `error` 事件、本轮不归档不进后台队列，前端把消息标记为失败/不完整。首字耗时受模型负载影响波动明显（实测长回答 1.58~4.31s），流式只保证首字早于完整回答，不承诺固定 TTFT。工具轮的首字包含工具思考与执行时间，工具结束后才开始最终回答的流式输出。
+- **流式输出边界**：`stream_chat` 过程中若中断，已发送的 `delta` 无法回收；本轮抛 `LLMError`，服务端发 `error` 事件、本轮不归档不进后台队列，前端把消息标记为失败/不完整。首字耗时受模型负载影响波动明显（实测长回答 1.58~4.31s，网关不同时段可达 14s），流式只保证首字早于完整回答，不承诺固定 TTFT。工具轮的首字包含工具思考与执行时间，工具结束后才开始最终回答的流式输出。写入工具快速路径依赖模型遵循「先正文后工具」的输出顺序；不遵循时自动回退为两次请求，不影响功能正确性。
 
 ## 档案与安全
 

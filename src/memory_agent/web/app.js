@@ -256,6 +256,11 @@
     if (el) el.scrollTop = el.scrollHeight;
   }
 
+  // 仅当用户原本就在底部附近时才跟随滚动，避免向上翻看历史时被流式内容强行拉回底部
+  function isNearBottom(el, threshold = 120) {
+    return el.scrollHeight - el.scrollTop - el.clientHeight <= threshold;
+  }
+
   // ------------------------------------------------------------- health/boot
   async function loadHealth() {
     try {
@@ -626,6 +631,8 @@
       updateMessageEl(msg);
       return;
     }
+    const scroller = $("#chat-scroll");
+    const followBottom = !scroller || isNearBottom(scroller);
     bubble.querySelector(".thinking-line")?.remove();
     let markdown = bubble.querySelector(".markdown");
     if (!markdown) {
@@ -639,7 +646,26 @@
       cursor.className = "stream-cursor";
       bubble.appendChild(cursor);
     }
-    scrollToBottom();
+    if (followBottom) scrollToBottom();
+  }
+
+  // 流式 delta 合批：同一帧内到达的多个增量只重渲染一次，降低高频 DOM 重建开销
+  const pendingStreamMsgs = new Set();
+  let streamRafId = 0;
+
+  function flushStreamingMessages() {
+    streamRafId = 0;
+    const batch = Array.from(pendingStreamMsgs);
+    pendingStreamMsgs.clear();
+    for (const target of batch) {
+      if (target && target.pending) updateStreamingMessage(target);
+    }
+  }
+
+  function scheduleStreamingRender(msg) {
+    pendingStreamMsgs.add(msg);
+    if (streamRafId) return;
+    streamRafId = window.requestAnimationFrame(flushStreamingMessages);
   }
 
   function renderPersona(prevPersonaJson = null) {
@@ -793,12 +819,16 @@
       }
       case "delta":
         if (data.content) {
+          const isFirstChunk = !(msg.content || "");
           msg.content = (msg.content || "") + data.content;
           msg.status = null;
-          updateStreamingMessage(msg);
+          // 首字立即渲染以保证首字出现时间；后续增量在下一帧合批渲染
+          if (isFirstChunk) updateStreamingMessage(msg);
+          else scheduleStreamingRender(msg);
         }
         break;
       case "final":
+        pendingStreamMsgs.delete(msg);
         msg.content = data.content || msg.content || "";
         msg.pending = false;
         msg.status = null;
