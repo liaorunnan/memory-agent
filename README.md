@@ -121,43 +121,94 @@ SSE 事件顺序：`status`（思考中）→ 若干 `tool_start` / `tool_end`�
 
 ## 快速开始
 
-### 方式 A：Docker 一键启动（推荐，直接试用 Web 对话框）
+### 方式 A：Docker 一键部署（推荐）
 
-需要 Docker（含 Compose 插件）。应用镜像已包含 FastAPI 服务与前端静态资源，依赖与数据库全部容器化。
+只需本机安装 Docker（含 Compose v2 插件），即可把 **Web 应用 + PostgreSQL + Redis + Milvus（含 etcd / MinIO）** 共 6 个服务一次拉起；镜像构建、依赖安装、数据库初始化都在 Docker 内完成，不污染本机 Python 环境。
+
+#### 1. 获取代码
 
 ```bash
-cd D:/Code/项目/memory-agent
-# 1) 准备 .env：填 opencode 网关 LLM_API_KEY（或从统一机密仓库复制完整配置）
+git clone git@github.com:liaorunnan/memory-agent.git
+cd memory-agent
+```
+
+（代码已在本机 `D:/Code/项目/memory-agent` 时直接进入该目录。）
+
+#### 2. 准备 `.env`
+
+```bash
 cp .env.example .env
-# 或：cp ../medical-secrets/memory-agent/app.env .env
-# 2) 构建应用镜像并启动 6 个服务（PG / Redis / Milvus / etcd / MinIO / app）
-docker compose up -d --build --wait
-# 3) 浏览器打开 http://127.0.0.1:8000
+# 或直接复制统一机密仓库中已配好的完整配置（推荐）：
+# cp ../medical-secrets/memory-agent/app.env .env
 ```
 
-- `app` 容器由 `Dockerfile` 构建（`python:3.12-slim`、非 root 用户、仅装运行时依赖、入口 `memory-agent-web`、内置 HEALTHCHECK 调 `/api/health`）。
-- `.env` 只在运行时由 `docker compose` 的 `env_file` 注入，`.dockerignore` 已排除 `.env`，**不会进入镜像与仓库**。
-- 容器内通过 compose 服务名访问依赖（`postgres:5432`、`redis:6379`、`milvus:19530`），由 `docker-compose.yml` 的 `environment` 覆盖 `.env` 中的宿主机地址。
-- 常用运维命令：
+至少填写 opencode 网关的 `LLM_API_KEY`（也可换用任意 OpenAI 兼容模型 / Embedding，说明见下一节「配置 `.env`」）。真实密钥只保存在本地 `.env` 或私有仓库 `liaorunnan/medical-secrets/memory-agent/`；`.dockerignore` 已排除 `.env`，**不会被打进镜像，也不要提交到 git**。
+
+#### 3. 构建并启动
 
 ```bash
-docker compose ps                    # 查看 6 个服务健康状态
-docker compose logs -f app           # 查看应用日志
-docker compose restart app           # 只重启应用（修改 .env 后使用）
-docker compose up -d --build app     # 修改代码后重建应用镜像并启动
-docker compose down                  # 停止全部服务（保留数据卷）
-docker compose down -v               # 停止并清空 PG / Redis / Milvus 数据卷
+docker compose up -d --build --wait
 ```
+
+`--build` 会依据 `Dockerfile` 构建应用镜像 `memory-agent-web:local`（`python:3.12-slim`、非 root 用户 `app`、内置 `HEALTHCHECK`），`--wait` 会等到 6 个服务全部 `healthy` 才返回。首次构建约 1~2 分钟（需拉取基础镜像与 pip 依赖）。
+
+#### 4. 验证部署
+
+```bash
+docker compose ps
+# 6 个服务 app / postgres / redis / etcd / minio / milvus 均为 Up (healthy)
+
+curl http://127.0.0.1:8000/api/health
+# 期望返回：
+# {"status":"ok","provider":"opencode","llm_model":"deepseek-v4.1-flash",
+#  "embedding_model":"qwen3-embedding-8b","embedding_dim":1024,"recollection_window":5}
+
+docker compose logs --tail=20 app   # 无报错、无逐请求日志噪声
+```
+
+浏览器打开 `http://127.0.0.1:8000` 应看到欢迎页（模型标签显示 `opencode · deepseek-v4.1-flash · qwen3-embedding-8b`）；`http://127.0.0.1:8000/api/docs` 为 Swagger 接口文档。
+
+#### 5. 服务地址与端口
 
 | 服务 / 容器 | 宿主机地址 | 说明 |
 |-------------|------------|------|
-| `app` / `memory-agent-app` | `http://127.0.0.1:8000` | Web 前端对话框 + API + `/api/docs`（容器内 8000） |
+| `app` / `memory-agent-app` | `http://127.0.0.1:8000` | Web 前端对话框 + REST/SSE API + `/api/docs`（容器内 8000） |
 | PostgreSQL / `memory-agent-postgres` | `localhost:15432` | 用户 `memory` / 密码 `memory` / 库 `memory_agent` |
 | Redis / `memory-agent-redis` | `localhost:16379` | DB 0 |
 | Milvus / `memory-agent-milvus` | `http://localhost:19530` | 健康检查 `http://localhost:9091/healthz` |
 | MinIO 控制台 / `memory-agent-minio` | `http://localhost:19001` | `minioadmin` / `minioadmin` |
 
-> 宿主端口避开本机常用的 5432 / 6379；Web 默认映射 `8000:8000`。如需改 Web 端口，修改 `docker-compose.yml` 里 `app.ports` 的宿主机侧（如 `"8080:8000"`）；`WEB_HOST` / `WEB_PORT` 是容器内监听配置。
+- 宿主端口故意避开常用 5432 / 6379，避免与本机已有 PG / Redis 冲突。
+- 容器内通过 compose 服务名访问依赖（`postgres:5432`、`redis:6379`、`milvus:19530`），由 `docker-compose.yml` 的 `environment` 覆盖 `.env` 中的宿主机地址；`.env` 里的 `PG_DSN` / `REDIS_URL` / `MILVUS_URI` 只在本地源码运行（方式 B）时生效。
+- 修改 Web 端口：改 `docker-compose.yml` 中 `app.ports` 的宿主机侧（如 `"8080:8000"`）；容器内监听保持 `8000`。修改 PG / Redis / Milvus 的宿主机映射端口只需同步更新本机客户端连接串，容器内部地址不变。
+- 宿主机端口被占用时 `docker compose up` 会报 `port is already allocated`，修改对应映射端口即可。
+
+#### 6. 常用运维命令
+
+```bash
+docker compose ps                           # 查看 6 个服务健康状态
+docker compose logs -f app                  # 实时查看应用日志
+docker compose up -d --force-recreate app   # 修改 .env 后重建应用容器，让新环境变量生效
+docker compose up -d --build --wait         # 修改代码后重建应用镜像并重启（等待全部健康）
+docker compose restart app                  # 仅重启应用进程（不会重新读取 .env）
+docker compose stop app                     # 仅停止应用，保留依赖与数据
+docker compose down                         # 停止全部服务（保留数据卷）
+docker compose down -v                      # 停止并清空全部数据卷（PG / Redis / Milvus 数据全清）
+```
+
+#### 7. 数据持久化与升级
+
+- 数据卷：`pg_data`（核心记忆）、`redis_data`（工作副本 / 缓冲区 / 最近总结缓存）、`etcd_data`、`minio_data`、`milvus_data`（回溯记忆 + 归档记忆）。`docker compose down` 不会删除数据卷，下次 `up` 后记忆仍在；只有 `down -v` 才会清空。
+- 升级代码：`git pull && docker compose up -d --build --wait`。
+- 部署到另一台机器：`git clone git@github.com:liaorunnan/memory-agent.git` → 准备 `.env` → `docker compose up -d --build --wait`，无需安装 Python 或其他本地依赖。
+
+#### 8. Docker 常见问题
+
+- **构建时拉取 `docker/dockerfile` 相关镜像返回 401**：本机镜像站可能对 BuildKit 外部 Dockerfile frontend 返回 401。`Dockerfile` 已不使用 `# syntax=docker/dockerfile:1`，由内置 BuildKit 解析即可（详见 `PITFALLS.md` P-005）。
+- **首次启动等待较久 / Milvus 暂未 healthy**：Milvus standalone 首次初始化需要 30~60 秒（`start_period: 30s`），可先用 `docker compose ps` 观察状态、`docker compose logs milvus` 查看进度。
+- **修改 `.env` 后不生效**：`env_file` 只在创建容器时注入，`restart` 不会更新环境变量；请执行 `docker compose up -d --force-recreate app`。
+- **确认镜像不含密钥**：`docker compose exec app sh -c 'test ! -f /app/.env && echo "no .env in image"'`。
+- **浏览器无法访问 8000 端口**：确认容器内监听 `0.0.0.0:8000` 且 `app.ports` 映射正确；Windows / macOS 还需确认 Docker Desktop 端口转发未被安全软件拦截。
 
 ### 配置 `.env`（两种方式通用，默认按 opencode 网关）
 
